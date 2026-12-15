@@ -2,30 +2,37 @@
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeftRight,
   Briefcase,
   Clock,
   Database,
   Download,
   FileJson,
   FileText,
+  GitCompare,
   Loader2,
+  Map,
   MapPin,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
+  Save,
   Trash2,
-  Upload
+  Upload,
+  X
 } from 'lucide-react';
 
 import {
   CHANGE_DETECTION_ALGORITHMS,
   TEMPORAL_LAYERS,
+  type BBox,
   type LeagueEnvelope,
   type WorkspaceProject
 } from '@chronos/shared';
 
 import { useToast } from '../components/Toast';
-import { briefUrl, downloadJson, exportUrl, workspaceApi } from '../lib/workspace';
+import { briefUrl, downloadJson, exportUrl, runBriefUrl, runExportUrl, workspaceApi } from '../lib/workspace';
 
 const AREAS = {
   amazon: { label: 'Amazon basin', bbox: { west: -73, south: -16, east: -45, north: 5 } },
@@ -37,9 +44,38 @@ const AREAS = {
 } as const;
 
 type AreaKey = keyof typeof AREAS;
+type AreaSelection = AreaKey | 'custom';
+
+const DEFAULT_BBOX: BBox = { west: -180, south: -60, east: 180, north: 80 };
+
+/** Match a saved bbox back to a preset so the edit form starts from the truth. */
+function areaForBbox(bbox: BBox | undefined): AreaSelection {
+  if (!bbox) return 'global';
+  const match = Object.entries(AREAS).find(([, area]) => {
+    const candidate = area.bbox;
+    return (
+      candidate.west === bbox.west &&
+      candidate.south === bbox.south &&
+      candidate.east === bbox.east &&
+      candidate.north === bbox.north
+    );
+  });
+  return match ? (match[0] as AreaKey) : 'custom';
+}
 
 function titleCase(value: string): string {
   return value.replace(/_/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
+function formatDelta(value: number, unit = ''): string {
+  const rounded = Math.round(value * 100) / 100;
+  if (rounded === 0) return `0${unit}`;
+  return `${rounded > 0 ? '+' : '−'}${Math.abs(rounded).toLocaleString()}${unit}`;
+}
+
+function deltaTone(value: number): string {
+  if (value === 0) return 'text-ink-faint';
+  return value > 0 ? 'text-brand-200' : 'text-emerald-300';
 }
 
 function formatDate(value: string | null): string {
@@ -71,7 +107,8 @@ export function WorkbenchPage() {
   const latestRun = runs[0] ?? null;
 
   const [name, setName] = useState('Amazon frontier watch');
-  const [area, setArea] = useState<AreaKey>('amazon');
+  const [area, setArea] = useState<AreaSelection>('amazon');
+  const [customBbox, setCustomBbox] = useState<BBox>(DEFAULT_BBOX);
   const [layer, setLayer] = useState('landsat_annual');
   const [startDate, setStartDate] = useState('2020-01-01');
   const [endDate, setEndDate] = useState('2024-12-31');
@@ -79,18 +116,70 @@ export function WorkbenchPage() {
   const [threshold, setThreshold] = useState(0.6);
   const [minArea, setMinArea] = useState(0.5);
   const [note, setNote] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [compareBaseId, setCompareBaseId] = useState<string | null>(null);
+  const [compareTargetId, setCompareTargetId] = useState<string | null>(null);
+
+  // Fall back to the two newest runs whenever the stored selection is stale.
+  const compareBase = runs.some((run) => run.id === compareBaseId) ? compareBaseId : runs[1]?.id ?? null;
+  const compareTarget = runs.some((run) => run.id === compareTargetId) ? compareTargetId : runs[0]?.id ?? null;
+  const canCompare = Boolean(compareBase && compareTarget && compareBase !== compareTarget);
+  const comparison = useQuery({
+    queryKey: ['run-comparison', compareBase, compareTarget],
+    queryFn: () => workspaceApi.compareRuns(compareBase ?? '', compareTarget ?? ''),
+    enabled: canCompare
+  });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['workspace'] });
+
+  const bboxForSelection = (): BBox => (area === 'custom' ? customBbox : AREAS[area].bbox);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setName('');
+    setArea('amazon');
+    setCustomBbox(DEFAULT_BBOX);
+    setLayer('landsat_annual');
+    setStartDate('2020-01-01');
+    setEndDate('2024-12-31');
+    setAlgorithm('ccdc');
+    setThreshold(0.6);
+    setMinArea(0.5);
+  };
+
+  const startEdit = (project: WorkspaceProject) => {
+    setEditingId(project.id);
+    setName(project.name);
+    setArea(areaForBbox(project.config.bbox));
+    setCustomBbox(project.config.bbox ?? DEFAULT_BBOX);
+    setLayer(project.config.layer);
+    setStartDate(project.config.startDate);
+    setEndDate(project.config.endDate);
+    setAlgorithm(project.config.algorithm);
+    setThreshold(project.config.confidenceThreshold);
+    setMinArea(project.config.minAreaHa);
+  };
 
   const createProject = useMutation({
     mutationFn: workspaceApi.createProject,
     onSuccess: async (project) => {
       await invalidate();
       setSearchParams({ project: project.id });
-      setName('');
+      resetForm();
       addToast({ type: 'success', title: 'Project saved', message: project.name });
     },
     onError: (error) => addToast({ type: 'error', title: 'Could not save project', message: error.message })
+  });
+
+  const updateProject = useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: { name?: string; config?: WorkspaceProject['config'] } }) =>
+      workspaceApi.updateProject(id, patch),
+    onSuccess: async (project) => {
+      await invalidate();
+      resetForm();
+      addToast({ type: 'success', title: 'Project updated', message: project.name });
+    },
+    onError: (error) => addToast({ type: 'error', title: 'Could not update project', message: error.message })
   });
 
   const runProject = useMutation({
@@ -153,19 +242,22 @@ export function WorkbenchPage() {
       addToast({ type: 'warning', title: 'Give the project a name' });
       return;
     }
-    createProject.mutate({
-      name: name.trim(),
-      config: {
-        layer: layer as (typeof TEMPORAL_LAYERS)[number],
-        startDate,
-        endDate,
-        bbox: AREAS[area].bbox,
-        algorithm: algorithm as (typeof CHANGE_DETECTION_ALGORITHMS)[number],
-        confidenceThreshold: threshold,
-        minAreaHa: minArea,
-        outputFormat: 'geojson'
-      }
-    });
+    const config: WorkspaceProject['config'] = {
+      layer: layer as (typeof TEMPORAL_LAYERS)[number],
+      startDate,
+      endDate,
+      bbox: bboxForSelection(),
+      algorithm: algorithm as (typeof CHANGE_DETECTION_ALGORITHMS)[number],
+      confidenceThreshold: threshold,
+      minAreaHa: minArea,
+      outputFormat: 'geojson'
+    };
+
+    if (editingId) {
+      updateProject.mutate({ id: editingId, patch: { name: name.trim(), config } });
+      return;
+    }
+    createProject.mutate({ name: name.trim(), config });
   };
 
   const handleEnvelopeFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -206,7 +298,8 @@ export function WorkbenchPage() {
             <h1 className="mt-1 text-2xl font-bold text-ink">Saved change briefs you can hand on</h1>
             <p className="mt-1 max-w-2xl text-sm text-ink-muted">
               Every project is a named area and time window. Run it to produce a stored brief with its method and
-              provenance, then export CSV, JSON, or a printable page that a colleague can read without the app.
+              provenance, compare runs to see what moved, then export CSV, JSON, GeoJSON, or a printable page that a
+              colleague can read without the app.
             </p>
             <p className="mt-1 max-w-2xl text-xs text-ink-faint">
               Brief figures are an illustrative deterministic model of the saved configuration, not satellite pixel
@@ -250,8 +343,12 @@ export function WorkbenchPage() {
           <aside className="space-y-5">
             <form className="card p-4" onSubmit={submitProject}>
               <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-                <Plus className="h-4 w-4 text-brand-300" aria-hidden="true" />
-                New project
+                {editingId ? (
+                  <Pencil className="h-4 w-4 text-brand-300" aria-hidden="true" />
+                ) : (
+                  <Plus className="h-4 w-4 text-brand-300" aria-hidden="true" />
+                )}
+                {editingId ? 'Edit project' : 'New project'}
               </h2>
               <div className="mt-3 space-y-3">
                 <div>
@@ -274,14 +371,38 @@ export function WorkbenchPage() {
                     id="project-area"
                     className="input"
                     value={area}
-                    onChange={(event) => setArea(event.target.value as AreaKey)}
+                    onChange={(event) => setArea(event.target.value as AreaSelection)}
                   >
                     {Object.entries(AREAS).map(([key, value]) => (
                       <option key={key} value={key}>
                         {value.label}
                       </option>
                     ))}
+                    <option value="custom">Custom bounding box</option>
                   </select>
+                  {area === 'custom' && (
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      {(['west', 'south', 'east', 'north'] as const).map((edge) => (
+                        <div key={edge}>
+                          <label className="label" htmlFor={`project-bbox-${edge}`}>
+                            {edge}
+                          </label>
+                          <input
+                            id={`project-bbox-${edge}`}
+                            type="number"
+                            className="input"
+                            value={customBbox[edge]}
+                            onChange={(event) =>
+                              setCustomBbox((current) => ({
+                                ...current,
+                                [edge]: Number(event.target.value)
+                              }))
+                            }
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="label" htmlFor="project-layer">
@@ -374,14 +495,31 @@ export function WorkbenchPage() {
                     />
                   </div>
                 </div>
-                <button type="submit" className="btn btn-primary w-full justify-center" disabled={createProject.isPending}>
-                  {createProject.isPending ? (
+                <button
+                  type="submit"
+                  className="btn btn-primary w-full justify-center"
+                  disabled={createProject.isPending || updateProject.isPending}
+                >
+                  {createProject.isPending || updateProject.isPending ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : editingId ? (
+                    <Save className="h-4 w-4" aria-hidden="true" />
                   ) : (
                     <Plus className="h-4 w-4" aria-hidden="true" />
                   )}
-                  Save project
+                  {editingId ? 'Save changes' : 'Save project'}
                 </button>
+                {editingId && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost w-full justify-center"
+                    onClick={resetForm}
+                    disabled={updateProject.isPending}
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                    Cancel editing
+                  </button>
+                )}
               </div>
             </form>
 
@@ -472,6 +610,15 @@ export function WorkbenchPage() {
                       </button>
                       <button
                         type="button"
+                        className="btn btn-ghost"
+                        onClick={() => startEdit(selected)}
+                        disabled={editingId === selected.id}
+                      >
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                        {editingId === selected.id ? 'Editing…' : 'Edit'}
+                      </button>
+                      <button
+                        type="button"
                         className="btn btn-ghost text-red-300"
                         onClick={() => {
                           if (window.confirm(`Delete “${selected.name}” and its run history?`)) {
@@ -523,6 +670,14 @@ export function WorkbenchPage() {
                     >
                       <FileJson className="h-4 w-4" aria-hidden="true" />
                       JSON
+                    </a>
+                    <a
+                      className={`btn btn-ghost ${latestRun ? '' : 'pointer-events-none opacity-40'}`}
+                      href={latestRun ? exportUrl(selected.id, 'geojson') : undefined}
+                      download
+                    >
+                      <Map className="h-4 w-4" aria-hidden="true" />
+                      GeoJSON
                     </a>
                     <a
                       className={`btn btn-ghost ${latestRun ? '' : 'pointer-events-none opacity-40'}`}
@@ -647,6 +802,140 @@ export function WorkbenchPage() {
                   </div>
                 )}
 
+                {runs.length >= 2 && (
+                  <article className="card p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                        <GitCompare className="h-4 w-4 text-brand-300" aria-hidden="true" />
+                        Compare runs
+                      </h3>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => {
+                          setCompareBaseId(compareTarget);
+                          setCompareTargetId(compareBase);
+                        }}
+                        disabled={!compareBase || !compareTarget}
+                      >
+                        <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+                        Swap
+                      </button>
+                    </div>
+
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="label" htmlFor="compare-base">
+                          Base run
+                        </label>
+                        <select
+                          id="compare-base"
+                          className="input"
+                          value={compareBase ?? ''}
+                          onChange={(event) => setCompareBaseId(event.target.value)}
+                        >
+                          {runs.map((run) => (
+                            <option key={run.id} value={run.id}>
+                              {formatDate(run.createdAt)} · {run.output.totalChanges} changes ·{' '}
+                              {run.output.totalAreaHa.toLocaleString()} ha
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="label" htmlFor="compare-target">
+                          Compare with
+                        </label>
+                        <select
+                          id="compare-target"
+                          className="input"
+                          value={compareTarget ?? ''}
+                          onChange={(event) => setCompareTargetId(event.target.value)}
+                        >
+                          {runs.map((run) => (
+                            <option key={run.id} value={run.id}>
+                              {formatDate(run.createdAt)} · {run.output.totalChanges} changes ·{' '}
+                              {run.output.totalAreaHa.toLocaleString()} ha
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {!canCompare ? (
+                      <p className="mt-3 text-sm text-ink-muted">
+                        Pick two different runs to see what changed between them.
+                      </p>
+                    ) : comparison.isLoading ? (
+                      <p className="mt-3 flex items-center gap-2 text-sm text-ink-muted">
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        Comparing…
+                      </p>
+                    ) : comparison.isError ? (
+                      <p className="mt-3 text-sm text-red-300">
+                        Could not compare these runs: {comparison.error.message}
+                      </p>
+                    ) : comparison.data ? (
+                      <>
+                        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                          {[
+                            { label: 'Changes', value: comparison.data.delta.totalChanges, unit: '' },
+                            { label: 'Area', value: comparison.data.delta.totalAreaHa, unit: ' ha' },
+                            { label: 'High confidence', value: comparison.data.delta.highConfidence, unit: '' }
+                          ].map((item) => (
+                            <div
+                              key={item.label}
+                              className="rounded-xl border border-line bg-surface-sunken/60 p-4"
+                            >
+                              <p className="text-xs text-ink-faint">{item.label}</p>
+                              <p className={`mt-1 text-2xl font-semibold tabular-nums ${deltaTone(item.value)}`}>
+                                {formatDelta(item.value, item.unit)}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="mt-4 overflow-x-auto">
+                          <table className="w-full text-sm">
+                            <thead>
+                              <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-faint">
+                                <th className="py-2 font-medium">Change type</th>
+                                <th className="py-2 text-right font-medium">Base</th>
+                                <th className="py-2 text-right font-medium">Compare</th>
+                                <th className="py-2 text-right font-medium">Δ count</th>
+                                <th className="py-2 text-right font-medium">Δ area</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {comparison.data.byType.map((row) => (
+                                <tr key={row.type} className="border-b border-line/60">
+                                  <td className="py-2 capitalize text-ink-muted">{row.type.replace(/_/g, ' ')}</td>
+                                  <td className="py-2 text-right tabular-nums text-ink-muted">
+                                    {row.baseCount} · {row.baseAreaHa.toLocaleString()} ha
+                                  </td>
+                                  <td className="py-2 text-right tabular-nums text-ink-muted">
+                                    {row.compareCount} · {row.compareAreaHa.toLocaleString()} ha
+                                  </td>
+                                  <td className={`py-2 text-right tabular-nums ${deltaTone(row.deltaCount)}`}>
+                                    {formatDelta(row.deltaCount)}
+                                  </td>
+                                  <td className={`py-2 text-right tabular-nums ${deltaTone(row.deltaAreaHa)}`}>
+                                    {formatDelta(row.deltaAreaHa, ' ha')}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <p className="mt-3 text-xs text-ink-faint">
+                          Delta is always compared minus base. Both runs use the same deterministic model, so a
+                          difference appears when the saved configuration changed between them.
+                        </p>
+                      </>
+                    ) : null}
+                  </article>
+                )}
+
                 <section className="card p-5">
                   <h3 className="text-sm font-semibold text-ink">Run history</h3>
                   {runs.length === 0 ? (
@@ -665,9 +954,31 @@ export function WorkbenchPage() {
                               {run.note ? ` · ${run.note}` : ''}
                             </p>
                           </div>
-                          <span className="text-xs tabular-nums text-ink-faint">
-                            {run.output.totalChanges} changes
-                          </span>
+                          <div className="flex flex-wrap items-center justify-end gap-1">
+                            <span className="mr-1 text-xs tabular-nums text-ink-faint">
+                              {run.output.totalChanges} changes
+                            </span>
+                            {(['csv', 'json', 'geojson'] as const).map((format) => (
+                              <a
+                                key={format}
+                                className="btn btn-ghost px-2 py-1 text-xs"
+                                href={runExportUrl(run.id, format)}
+                                download
+                                title={`Download this run as ${format.toUpperCase()}`}
+                              >
+                                {format.toUpperCase()}
+                              </a>
+                            ))}
+                            <a
+                              className="btn btn-ghost px-2 py-1 text-xs"
+                              href={runBriefUrl(run.id)}
+                              target="_blank"
+                              rel="noreferrer"
+                              title="Open the printable brief for this run"
+                            >
+                              Brief
+                            </a>
+                          </div>
                         </li>
                       ))}
                     </ol>

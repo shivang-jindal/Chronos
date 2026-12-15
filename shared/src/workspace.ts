@@ -98,10 +98,14 @@ export const projectInputSchema = z.object({
 
 export type ProjectInput = z.infer<typeof projectInputSchema>;
 
-export const projectPatchSchema = z.object({
-  name: z.string().trim().min(1).max(120).optional(),
-  config: projectConfigSchema.optional()
-});
+export const projectPatchSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    config: projectConfigSchema.optional()
+  })
+  .refine((patch) => patch.name !== undefined || patch.config !== undefined, {
+    message: 'Patch at least one of name or config'
+  });
 
 export const runInputSchema = z.object({
   note: z.string().trim().max(280).optional()
@@ -134,6 +138,56 @@ export const changeBriefRunSchema = z.object({
 });
 
 export type ChangeBriefRun = z.infer<typeof changeBriefRunSchema>;
+
+/**
+ * The comparable numbers of one run, repeated for both sides of a comparison
+ * so the payload is self-describing without joining back to the run list.
+ */
+export const runComparisonSideSchema = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  summary: z.string(),
+  totalChanges: z.number().int().nonnegative(),
+  totalAreaHa: z.number().nonnegative(),
+  confidence: z.object({
+    low: z.number().int().nonnegative(),
+    medium: z.number().int().nonnegative(),
+    high: z.number().int().nonnegative()
+  })
+});
+
+export const runComparisonTypeDeltaSchema = z.object({
+  type: z.string(),
+  baseCount: z.number().int().nonnegative(),
+  compareCount: z.number().int().nonnegative(),
+  baseAreaHa: z.number().nonnegative(),
+  compareAreaHa: z.number().nonnegative(),
+  deltaCount: z.number().int(),
+  deltaAreaHa: z.number()
+});
+
+/**
+ * A stored-run diff. `delta` is always `compare - base`, so a positive number
+ * means the later run found more changes or area than the earlier one.
+ */
+export const runComparisonSchema = z.object({
+  projectId: z.string(),
+  projectName: z.string(),
+  base: runComparisonSideSchema,
+  compare: runComparisonSideSchema,
+  delta: z.object({
+    totalChanges: z.number().int(),
+    totalAreaHa: z.number(),
+    lowConfidence: z.number().int(),
+    mediumConfidence: z.number().int(),
+    highConfidence: z.number().int()
+  }),
+  byType: z.array(runComparisonTypeDeltaSchema)
+});
+
+export type RunComparisonSide = z.infer<typeof runComparisonSideSchema>;
+export type RunComparisonTypeDelta = z.infer<typeof runComparisonTypeDeltaSchema>;
+export type RunComparison = z.infer<typeof runComparisonSchema>;
 
 export const workspaceSnapshotSchema = z.object({
   projects: z.array(workspaceProjectSchema),

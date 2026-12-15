@@ -1,6 +1,7 @@
 import type {
   ChangeBriefRun,
   LeagueEnvelope,
+  RunComparison,
   SourceStatus,
   WorkspaceProject,
   WorkspaceSnapshot
@@ -41,7 +42,13 @@ export const workspaceApi = {
       body: JSON.stringify({ note })
     }),
 
+  updateProject: (id: string, patch: { name?: string; config?: WorkspaceProject['config'] }) =>
+    request<WorkspaceProject>(`/api/v1/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+
   deleteProject: (id: string) => request<void>(`/api/v1/projects/${id}`, { method: 'DELETE' }),
+
+  compareRuns: (id: string, to: string) =>
+    request<RunComparison>(`/api/v1/runs/${id}/compare?to=${encodeURIComponent(to)}`),
 
   envelope: (id: string) => request<LeagueEnvelope>(`/api/v1/projects/${id}/envelope`),
 
@@ -52,12 +59,22 @@ export const workspaceApi = {
     })
 };
 
-export function exportUrl(projectId: string, format: 'csv' | 'json'): string {
+export type BriefExportFormat = 'csv' | 'json' | 'geojson';
+
+export function exportUrl(projectId: string, format: BriefExportFormat): string {
   return `/api/v1/projects/${projectId}/export?format=${format}`;
 }
 
 export function briefUrl(projectId: string): string {
   return `/api/v1/projects/${projectId}/brief`;
+}
+
+export function runExportUrl(runId: string, format: BriefExportFormat): string {
+  return `/api/v1/runs/${runId}/export?format=${format}`;
+}
+
+export function runBriefUrl(runId: string): string {
+  return `/api/v1/runs/${runId}/brief`;
 }
 
 export function downloadJson(fileName: string, value: unknown): void {

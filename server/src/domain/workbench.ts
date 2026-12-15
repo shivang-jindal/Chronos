@@ -14,8 +14,11 @@
 
 import {
   changeBriefResultSchema,
+  runComparisonSchema,
   type ChangeBriefResult,
-  type ProjectConfig
+  type ChangeBriefRun,
+  type ProjectConfig,
+  type RunComparison
 } from '@chronos/shared';
 
 import { detectChanges } from './engine.js';
@@ -129,4 +132,73 @@ export function buildChangeBrief(
     output,
     provider: source.label
   };
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function comparisonSide(run: ChangeBriefRun) {
+  return {
+    id: run.id,
+    createdAt: run.createdAt,
+    summary: run.summary,
+    totalChanges: run.output.totalChanges,
+    totalAreaHa: run.output.totalAreaHa,
+    confidence: run.output.confidence
+  };
+}
+
+/**
+ * Diff two stored briefs of the same project.
+ *
+ * Both sides come from the deterministic model, so a difference only appears
+ * when the saved configuration changed between runs (or the natural-event feed
+ * moved). The result keeps the absolute numbers for each side as well as the
+ * signed delta, so a reader can tell a 10 ha increase from a 10 ha total.
+ */
+export function compareBriefs(
+  base: ChangeBriefRun,
+  compare: ChangeBriefRun,
+  projectName: string
+): RunComparison {
+  const types = new Set([
+    ...base.output.byType.map((row) => row.type),
+    ...compare.output.byType.map((row) => row.type)
+  ]);
+
+  const byType = [...types]
+    .map((type) => {
+      const baseRow = base.output.byType.find((row) => row.type === type);
+      const compareRow = compare.output.byType.find((row) => row.type === type);
+      const baseCount = baseRow?.count ?? 0;
+      const compareCount = compareRow?.count ?? 0;
+      const baseAreaHa = baseRow?.areaHa ?? 0;
+      const compareAreaHa = compareRow?.areaHa ?? 0;
+      return {
+        type,
+        baseCount,
+        compareCount,
+        baseAreaHa,
+        compareAreaHa,
+        deltaCount: compareCount - baseCount,
+        deltaAreaHa: round2(compareAreaHa - baseAreaHa)
+      };
+    })
+    .sort((a, b) => Math.abs(b.deltaAreaHa) - Math.abs(a.deltaAreaHa) || b.compareAreaHa - a.compareAreaHa);
+
+  return runComparisonSchema.parse({
+    projectId: base.projectId,
+    projectName,
+    base: comparisonSide(base),
+    compare: comparisonSide(compare),
+    delta: {
+      totalChanges: compare.output.totalChanges - base.output.totalChanges,
+      totalAreaHa: round2(compare.output.totalAreaHa - base.output.totalAreaHa),
+      lowConfidence: compare.output.confidence.low - base.output.confidence.low,
+      mediumConfidence: compare.output.confidence.medium - base.output.confidence.medium,
+      highConfidence: compare.output.confidence.high - base.output.confidence.high
+    },
+    byType
+  });
 }

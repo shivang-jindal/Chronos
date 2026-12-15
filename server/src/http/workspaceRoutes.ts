@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 
 import {
@@ -19,7 +19,7 @@ import {
 } from '@chronos/shared';
 
 import { asyncHandler, validateBody } from './middleware.js';
-import { buildChangeBrief } from '../domain/workbench.js';
+import { buildChangeBrief, compareBriefs } from '../domain/workbench.js';
 import type { SourceRegistry } from '../providers/sources.js';
 import type { WorkspaceStore } from '../store/workspaceStore.js';
 
@@ -29,8 +29,14 @@ export interface WorkspaceDependencies {
 }
 
 const exportQuerySchema = z.object({
-  format: z.enum(['csv', 'json']).default('json')
+  format: z.enum(['csv', 'json', 'geojson']).default('json')
 });
+
+const compareQuerySchema = z.object({
+  to: z.string().trim().min(1)
+});
+
+type BriefExportFormat = z.infer<typeof exportQuerySchema>['format'];
 
 type ApiFailure = Error & { statusCode?: number; code?: string };
 
@@ -91,6 +97,80 @@ function csvFor(run: ChangeBriefRun, projectName: string): string {
     rows.push([row.type, row.count, row.areaHa].join(','));
   }
   return `${rows.join('\n')}\n`;
+}
+
+function jsonFor(run: ChangeBriefRun, projectName: string): string {
+  return JSON.stringify(
+    {
+      format: 'chronos-brief/1',
+      outputBasis: 'illustrative-deterministic-model',
+      project: projectName,
+      run: run.id,
+      generatedAt: run.output.generatedAt,
+      output: run.output
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * The events as point features at their centroids. The brief stores centroids,
+ * not polygons, so the export is honest about being a point layer: it is a
+ * spatial handoff, not the modeled polygon geometry.
+ */
+function geojsonFor(run: ChangeBriefRun, projectName: string) {
+  return {
+    type: 'FeatureCollection',
+    outputBasis: 'illustrative-deterministic-model',
+    project: projectName,
+    run: run.id,
+    generatedAt: run.output.generatedAt,
+    features: run.output.events.map((event) => ({
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        coordinates: [event.centroid.lon, event.centroid.lat]
+      },
+      properties: {
+        event_id: event.id,
+        change_type: event.type,
+        area_ha: event.areaHa,
+        confidence: event.confidence
+      }
+    }))
+  };
+}
+
+function slugFor(projectName: string): string {
+  return projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'chronos-brief';
+}
+
+function sendExport(
+  res: Response,
+  projectName: string,
+  run: ChangeBriefRun,
+  format: BriefExportFormat
+): void {
+  const slug = slugFor(projectName);
+
+  if (format === 'csv') {
+    res.type('text/csv; charset=utf-8');
+    res.setHeader('content-disposition', `attachment; filename="${slug}-changes.csv"`);
+    res.send(csvFor(run, projectName));
+    return;
+  }
+
+  if (format === 'geojson') {
+    res.type('application/geo+json; charset=utf-8');
+    res.setHeader('content-disposition', `attachment; filename="${slug}-changes.geojson"`);
+    res.send(JSON.stringify(geojsonFor(run, projectName), null, 2));
+    return;
+  }
+
+  res.type('application/json; charset=utf-8');
+  res.setHeader('content-disposition', `attachment; filename="${slug}-changes.json"`);
+  res.send(jsonFor(run, projectName));
 }
 
 /**
@@ -306,6 +386,49 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
     })
   );
 
+  /**
+   * Diff two stored runs of the same project. The route is run-centric so a
+   * caller can compare any pair, not just the two newest.
+   */
+  router.get(
+    '/v1/runs/:id/compare',
+    asyncHandler(async (req, res) => {
+      const query = compareQuerySchema.safeParse(req.query);
+      if (!query.success) {
+        throw failure('Pass ?to=<runId> with the run to compare against', 400, 'VALIDATION_ERROR');
+      }
+
+      const [baseRecord, compareRecord] = await Promise.all([
+        store.getRun(req.params.id ?? ''),
+        store.getRun(query.data.to)
+      ]);
+      if (!baseRecord || !compareRecord) throw failure('Run not found', 404, 'NOT_FOUND');
+      if (baseRecord.projectId !== compareRecord.projectId) {
+        throw failure('Runs belong to different projects', 400, 'CROSS_PROJECT');
+      }
+
+      const project = await store.getProject(baseRecord.projectId);
+      if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
+
+      res.json(
+        compareBriefs(
+          changeBriefRunSchema.parse(baseRecord),
+          changeBriefRunSchema.parse(compareRecord),
+          project.name
+        )
+      );
+    })
+  );
+
+  /** One stored run with its project name, for per-run exports and briefs. */
+  async function runWithProject(runId: string): Promise<{ projectName: string; run: ChangeBriefRun }> {
+    const record = await store.getRun(runId);
+    if (!record) throw failure('Run not found', 404, 'NOT_FOUND');
+    const project = await store.getProject(record.projectId);
+    if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
+    return { projectName: project.name, run: changeBriefRunSchema.parse(record) };
+  }
+
   /** Latest stored run for a project, or a clear 409 when there is nothing to export. */
   async function latestRun(projectId: string): Promise<{ projectName: string; run: ChangeBriefRun }> {
     const project = await store.getProject(projectId);
@@ -322,31 +445,7 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
       if (!query.success) throw failure('Unsupported export format', 400, 'VALIDATION_ERROR');
 
       const { projectName, run } = await latestRun(req.params.id ?? '');
-      const slug = projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'chronos-brief';
-
-      if (query.data.format === 'csv') {
-        res.type('text/csv; charset=utf-8');
-        res.setHeader('content-disposition', `attachment; filename="${slug}-changes.csv"`);
-        res.send(csvFor(run, projectName));
-        return;
-      }
-
-      res.type('application/json; charset=utf-8');
-      res.setHeader('content-disposition', `attachment; filename="${slug}-changes.json"`);
-      res.send(
-        JSON.stringify(
-          {
-            format: 'chronos-brief/1',
-            outputBasis: 'illustrative-deterministic-model',
-            project: projectName,
-            run: run.id,
-            generatedAt: run.output.generatedAt,
-            output: run.output
-          },
-          null,
-          2
-        )
-      );
+      sendExport(res, projectName, run, query.data.format);
     })
   );
 
@@ -354,6 +453,26 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
     '/v1/projects/:id/brief',
     asyncHandler(async (req, res) => {
       const { projectName, run } = await latestRun(req.params.id ?? '');
+      res.type('text/html; charset=utf-8');
+      res.send(briefHtml(projectName, run));
+    })
+  );
+
+  router.get(
+    '/v1/runs/:id/export',
+    asyncHandler(async (req, res) => {
+      const query = exportQuerySchema.safeParse(req.query);
+      if (!query.success) throw failure('Unsupported export format', 400, 'VALIDATION_ERROR');
+
+      const { projectName, run } = await runWithProject(req.params.id ?? '');
+      sendExport(res, projectName, run, query.data.format);
+    })
+  );
+
+  router.get(
+    '/v1/runs/:id/brief',
+    asyncHandler(async (req, res) => {
+      const { projectName, run } = await runWithProject(req.params.id ?? '');
       res.type('text/html; charset=utf-8');
       res.send(briefHtml(projectName, run));
     })

@@ -110,6 +110,43 @@ describe('workspace', () => {
     expect(json.body.project).toBe('Amazon frontier watch');
   });
 
+  it('exports the stored run as GeoJSON point features', async () => {
+    const response = await request(app())
+      .get(`/api/v1/projects/${projectId}/export?format=geojson`)
+      .expect(200);
+    expect(response.headers['content-type']).toContain('application/geo+json');
+    const body = JSON.parse(response.text) as {
+      type: string;
+      features: { geometry: { type: string; coordinates: number[] }; properties: Record<string, unknown> }[];
+    };
+    expect(body.type).toBe('FeatureCollection');
+    expect(body.features.length).toBeGreaterThan(0);
+    expect(body.features[0]?.geometry.type).toBe('Point');
+    expect(body.features[0]?.geometry.coordinates).toHaveLength(2);
+    expect(body.features[0]?.properties.change_type).toBeTruthy();
+    expect(body.features[0]?.properties.area_ha).toBeGreaterThan(0);
+  });
+
+  it('exports any stored run by id', async () => {
+    const geojson = await request(app()).get(`/api/v1/runs/${runId}/export?format=geojson`).expect(200);
+    const body = JSON.parse(geojson.text) as { run: string; features: unknown[] };
+    expect(body.run).toBe(runId);
+    expect(body.features.length).toBeGreaterThan(0);
+
+    const json = await request(app()).get(`/api/v1/runs/${runId}/export?format=json`).expect(200);
+    expect(json.body.run).toBe(runId);
+    expect(json.body.outputBasis).toBe('illustrative-deterministic-model');
+
+    const csv = await request(app()).get(`/api/v1/runs/${runId}/export?format=csv`).expect(200);
+    expect(csv.text).toContain('event_id,change_type,area_ha,confidence');
+
+    const brief = await request(app()).get(`/api/v1/runs/${runId}/brief`).expect(200);
+    expect(brief.text).toContain('Chronos change brief');
+
+    await request(app()).get('/api/v1/runs/nope/export').expect(404);
+    await request(app()).get(`/api/v1/runs/${runId}/export?format=kml`).expect(400);
+  });
+
   it('renders a printable brief', async () => {
     const response = await request(app()).get(`/api/v1/projects/${projectId}/brief`).expect(200);
     expect(response.headers['content-type']).toContain('text/html');
@@ -174,5 +211,93 @@ describe('workspace', () => {
     expect(response.body.projects.map((project: { name: string }) => project.name)).not.toContain(
       'Amazon frontier watch'
     );
+  });
+});
+
+describe('project editing and run comparison', () => {
+  let projectId = '';
+  let firstRunId = '';
+  let secondRunId = '';
+
+  it('creates a project and its first run', async () => {
+    const created = await request(app()).post('/api/v1/projects').send(projectBody).expect(201);
+    projectId = created.body.id;
+
+    const run = await request(app()).post(`/api/v1/projects/${projectId}/runs`).send({}).expect(201);
+    firstRunId = run.body.run.id;
+  });
+
+  it('updates the name and configuration through PATCH', async () => {
+    const response = await request(app())
+      .patch(`/api/v1/projects/${projectId}`)
+      .send({
+        name: 'Amazon frontier watch (tightened)',
+        config: { ...projectBody.config, confidenceThreshold: 0.85, minAreaHa: 2 }
+      })
+      .expect(200);
+
+    expect(response.body.name).toBe('Amazon frontier watch (tightened)');
+    expect(response.body.config.confidenceThreshold).toBe(0.85);
+    expect(response.body.config.minAreaHa).toBe(2);
+    expect(response.body.runCount).toBe(1);
+  });
+
+  it('rejects an empty patch and unknown projects', async () => {
+    const empty = await request(app()).patch(`/api/v1/projects/${projectId}`).send({}).expect(400);
+    expect(empty.body.error.code).toBe('VALIDATION_ERROR');
+    await request(app()).patch('/api/v1/projects/nope').send({ name: 'x' }).expect(404);
+  });
+
+  it('runs the tightened configuration into a second brief', async () => {
+    const response = await request(app())
+      .post(`/api/v1/projects/${projectId}/runs`)
+      .send({ note: 'After tightening' })
+      .expect(201);
+    secondRunId = response.body.run.id;
+    expect(response.body.run.note).toBe('After tightening');
+    expect(response.body.project.runCount).toBe(2);
+  });
+
+  it('compares two stored runs with signed deltas', async () => {
+    const response = await request(app())
+      .get(`/api/v1/runs/${secondRunId}/compare?to=${firstRunId}`)
+      .expect(200);
+
+    expect(response.body.projectId).toBe(projectId);
+    expect(response.body.projectName).toBe('Amazon frontier watch (tightened)');
+    expect(response.body.base.id).toBe(secondRunId);
+    expect(response.body.compare.id).toBe(firstRunId);
+    expect(response.body.delta.totalChanges).toBe(
+      response.body.compare.totalChanges - response.body.base.totalChanges
+    );
+    expect(response.body.delta.totalAreaHa).toBeCloseTo(
+      response.body.compare.totalAreaHa - response.body.base.totalAreaHa,
+      2
+    );
+    expect(response.body.delta.highConfidence).toBe(
+      response.body.compare.confidence.high - response.body.base.confidence.high
+    );
+    for (const row of response.body.byType) {
+      expect(row.deltaCount).toBe(row.compareCount - row.baseCount);
+      expect(row.deltaAreaHa).toBeCloseTo(row.compareAreaHa - row.baseAreaHa, 2);
+    }
+  });
+
+  it('requires a target and refuses cross-project comparisons', async () => {
+    await request(app()).get(`/api/v1/runs/${firstRunId}/compare`).expect(400);
+    await request(app()).get(`/api/v1/runs/${firstRunId}/compare?to=nope`).expect(404);
+
+    const other = await request(app())
+      .post('/api/v1/projects')
+      .send({ ...projectBody, name: 'Other project' })
+      .expect(201);
+    const otherRun = await request(app()).post(`/api/v1/projects/${other.body.id}/runs`).send({}).expect(201);
+
+    const response = await request(app())
+      .get(`/api/v1/runs/${firstRunId}/compare?to=${otherRun.body.run.id}`)
+      .expect(400);
+    expect(response.body.error.code).toBe('CROSS_PROJECT');
+
+    await request(app()).delete(`/api/v1/projects/${other.body.id}`).expect(204);
   });
 });

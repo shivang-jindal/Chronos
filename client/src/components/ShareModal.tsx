@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { X, Share2, Link, Copy, Check, ExternalLink, Globe, Layers, Zap, Brain, History, Settings, HelpCircle, Camera, Video, Image, FileText, Map, Share2 as Share2Icon, Download as DownloadIcon, Copy as CopyIcon, Layers as LayersIcon } from 'lucide-react';
+import { Check, Copy, Share2 } from 'lucide-react';
 import { useChronosStore } from '../store/chronosStore';
+import { Modal } from './Modal';
 
 interface ShareModalProps {
   isOpen: boolean;
@@ -9,43 +10,22 @@ interface ShareModalProps {
 
 export function ShareModal({ isOpen, onClose }: ShareModalProps) {
   const { temporal, layers, visualizationStyle, timeRange } = useChronosStore();
-  const [shareUrl, setShareUrl] = useState<string>('');
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'link' | 'embed' | 'scene' | null>(null);
   const [tab, setTab] = useState<'link' | 'embed' | 'scene'>('link');
 
   const baseUrl = window.location.origin;
-
-  const generateShareUrl = () => {
-    const payload = {
-      lat: 0,
-      lon: 0,
-      zoom: 2,
-      time: {
-        mode: 'range',
-        value: { start: '1984-01-01', end: '2024-12-31' }
-      },
-      layers: Object.entries(useChronosStore.getState().layers)
-        .filter(([_, config]) => config.visible)
-        .map(([id, config]) => ({
-          id,
-          visible: config.visible,
-          opacity: config.opacity,
-          style: config.style
-        })),
-      camera: {
-        lat: 0,
-        lon: 0,
-        zoom: 2,
-        bearing: 0,
-        pitch: 0
-      }
-    };
-
-    const encoded = btoa(JSON.stringify(payload));
-    return `${baseUrl}/?share=${encoded}`;
+  const payload = {
+    lat: 0,
+    lon: 0,
+    zoom: 2,
+    time: { mode: 'range', value: { start: '1984-01-01', end: '2024-12-31' } },
+    layers: Object.entries(layers)
+      .filter(([, config]) => config.visible)
+      .map(([id, config]) => ({ id, visible: config.visible, opacity: config.opacity, style: config.style })),
+    camera: { lat: 0, lon: 0, zoom: 2, bearing: 0, pitch: 0 }
   };
-
-  const fullUrl = generateShareUrl();
+  const fullUrl = `${baseUrl}/?share=${btoa(JSON.stringify(payload))}`;
+  const embedCode = `<iframe src="${fullUrl}" width="100%" height="500" frameborder="0" allowfullscreen></iframe>`;
   const sceneData = {
     time: { currentYear: temporal.currentYear, startYear: temporal.startYear, endYear: temporal.endYear },
     layers: Object.entries(layers)
@@ -55,119 +35,94 @@ export function ShareModal({ isOpen, onClose }: ShareModalProps) {
     timeRange
   };
 
-  const handleCopy = async () => {
-    await navigator.clipboard.writeText(fullUrl);
-    // Show toast
+  const copy = async (kind: 'link' | 'embed' | 'scene', text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopied(kind);
+    window.setTimeout(() => setCopied(null), 2000);
   };
 
-  const handleEmbedCopy = () => {
-    const embedCode = `<iframe src="${fullUrl}" width="100%" height="500" frameborder="0" allowfullscreen></iframe>`;
-    navigator.clipboard.writeText(embedCode);
-    // Show toast
-  };
+  const tabs = [
+    { id: 'link', label: 'Link' },
+    { id: 'embed', label: 'Embed' },
+    { id: 'scene', label: 'Scene JSON' }
+  ] as const;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm">
-      <div className="bg-surface rounded-xl shadow-[var(--shadow-pop)] max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between p-4 border-b border-line">
-          <h2 className="text-lg font-semibold text-ink">Share Chronos View</h2>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-white/5">
-            <X className="w-5 h-5" />
-          </button>
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title="Share this view"
+      description="The link carries the visible layers and their styling. Nothing is uploaded."
+      size="md"
+      icon={<Share2 className="h-5 w-5" aria-hidden="true" />}
+    >
+      <div className="space-y-4">
+        <div role="tablist" aria-label="Share format" className="flex gap-1 border-b border-line">
+          {tabs.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              onClick={() => setTab(item.id)}
+              className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+                tab === item.id
+                  ? 'border-brand-400 text-brand-200'
+                  : 'border-transparent text-ink-faint hover:text-ink'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
-        <div className="p-4 space-y-6">
-          {/* Tabs */}
-          <div className="flex border-b border-line">
-            {['link', 'embed', 'scene'].map((t) => (
-              <button
-                key={t}
-                onClick={() => setTab(t as 'link' | 'embed' | 'scene')}
-                className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-                  tab === t
-                    ? 'border-brand-500 text-brand-300'
-                    : 'text-ink-faint hover:text-ink'
-                }`}
-              >
-                {t.charAt(0).toUpperCase() + t.slice(1)}
+        {tab === 'link' && (
+          <div>
+            <label htmlFor="share-url" className="label">
+              Share link
+            </label>
+            <div className="flex gap-2">
+              <input id="share-url" type="text" value={fullUrl} readOnly className="input flex-1 font-mono text-xs" />
+              <button type="button" onClick={() => copy('link', fullUrl)} className="btn btn-primary shrink-0">
+                {copied === 'link' ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+                {copied === 'link' ? 'Copied' : 'Copy'}
               </button>
-            ))}
+            </div>
           </div>
+        )}
 
-          {/* Link Tab */}
-          {tab === 'link' && (
-            <div className="space-y-4">
-              <label className="block text-sm font-medium text-ink-muted mb-2">Share Link</label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={fullUrl}
-                  readOnly
-                  className="flex-1 input"
-                />
-                <button
-                  onClick={handleCopy}
-                  className="btn btn-primary flex items-center gap-2"
-                >
-                  <Copy className="w-4 h-4" />
-                  Copy
-                </button>
-              </div>
-              {copied && <p className="text-sm text-emerald-400">Copied to clipboard!</p>}
+        {tab === 'embed' && (
+          <div>
+            <label htmlFor="share-embed" className="label">
+              Embed code
+            </label>
+            <textarea id="share-embed" readOnly value={embedCode} rows={4} className="textarea w-full font-mono text-xs" />
+            <button type="button" onClick={() => copy('embed', embedCode)} className="btn mt-2">
+              {copied === 'embed' ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+              {copied === 'embed' ? 'Copied' : 'Copy embed code'}
+            </button>
+          </div>
+        )}
+
+        {tab === 'scene' && (
+          <div>
+            <div className="flex items-center justify-between">
+              <span className="label mb-0">Scene data</span>
+              <button
+                type="button"
+                onClick={() => copy('scene', JSON.stringify(sceneData, null, 2))}
+                className="btn btn-ghost px-2 py-1 text-xs"
+              >
+                {copied === 'scene' ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                {copied === 'scene' ? 'Copied' : 'Copy JSON'}
+              </button>
             </div>
-          )}
-
-          {/* Embed Tab */}
-          {tab === 'embed' && (
-            <div className="space-y-4">
-              <label className="block text-sm font-medium text-ink-muted mb-2">Embed Code</label>
-              <div className="relative">
-                <textarea
-                  readOnly
-                  value={`<iframe src="${fullUrl}" width="100%" height="500" frameborder="0" allowfullscreen></iframe>`}
-                  rows={4}
-                  className="textarea w-full font-mono resize-none"
-                />
-                <button
-                  onClick={handleEmbedCopy}
-                  className="btn btn-primary absolute right-2 top-2 px-3 py-1 text-xs"
-                >
-                  Copy
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Scene Tab */}
-          {tab === 'scene' && (
-            <div className="space-y-4">
-              <p className="text-sm text-ink-muted">
-                Share a complete scene with camera position, time, layers, and annotations.
-              </p>
-              <div className="bg-surface/60 rounded-lg p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-ink-muted">Scene Data</span>
-                  <button
-                    onClick={() => navigator.clipboard.writeText(JSON.stringify(sceneData, null, 2))}
-                    className="btn btn-ghost px-3 py-1 text-xs text-brand-300"
-                  >
-                    <Copy className="w-3 h-3 mr-1" /> Copy JSON
-                  </button>
-                </div>
-                <pre className="bg-surface-raised text-green-300 p-3 rounded text-xs overflow-auto max-h-48">
-                  {JSON.stringify(sceneData, null, 2)}
-                </pre>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center justify-end gap-3 p-4 border-t border-line">
-          <button onClick={onClose} className="btn btn-ghost">
-            Close
-          </button>
-        </div>
+            <pre className="mt-1 max-h-56 overflow-auto rounded-lg border border-line bg-surface-sunken p-3 font-mono text-xs text-ink-muted">
+              {JSON.stringify(sceneData, null, 2)}
+            </pre>
+          </div>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }

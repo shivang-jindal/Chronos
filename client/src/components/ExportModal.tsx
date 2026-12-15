@@ -1,12 +1,10 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
-import { X, Send, Mic, MicOff, Loader2, Copy, ThumbsUp, ThumbsDown, Flag, MoreVertical, Download, Share2, Edit, Trash2, Sparkles, MessageSquare, Mic as MicIcon, Volume2, VolumeX, Brain, Zap, Layers, Globe, History, Settings, HelpCircle, Camera, Video, Image, FileText, Map, Download as DownloadIcon, Copy as CopyIcon, Trash2 as Trash2Icon } from 'lucide-react';
-import { useChronosStore } from '../store/chronosStore';
-import { VISUALIZATION_STYLES, VISUALIZATION_STYLE_METADATA, EXPORT_FORMATS } from '@chronos/shared';
+import { useState } from 'react';
+import { Download } from 'lucide-react';
+import { EXPORT_FORMATS, VISUALIZATION_STYLES, VISUALIZATION_STYLE_METADATA } from '@chronos/shared';
+import { Modal } from './Modal';
 import { useToast } from './Toast';
 
 export function ExportModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
-  if (!isOpen) return null;
-
   const [bbox, setBbox] = useState({ west: -180, south: -90, east: 180, north: 90 });
   const [startDate, setStartDate] = useState('1984-01-01');
   const [endDate, setEndDate] = useState('2024-12-31');
@@ -16,204 +14,203 @@ export function ExportModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
   const [compression, setCompression] = useState({ enabled: true, quality: 85 });
   const [exportLayer, setExportLayer] = useState('landsat');
   const [format, setFormat] = useState<string>('geotiff');
-
   const { addToast } = useToast();
 
+  const dateInvalid = Boolean(startDate && endDate && startDate > endDate);
+
   const handleSubmit = () => {
-    addToast({ type: 'success', title: 'Export Started', message: 'Your export has been queued' });
+    if (dateInvalid) {
+      addToast({ type: 'warning', title: 'Check the date range', message: 'The start date must come before the end date.' });
+      return;
+    }
+    addToast({ type: 'success', title: 'Export queued', message: 'Your export has been queued.' });
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm">
-      <div className="bg-surface rounded-xl shadow-[var(--shadow-pop)] max-w-3xl w-full mx-4 max-h-[90vh] overflow-y-auto flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b border-line">
-          <h2 className="text-lg font-semibold text-ink">Export Data</h2>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-white/5">
-            <X className="w-5 h-5" />
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title="Export data"
+      description="Choose an area, window and format. The export is prepared on the server."
+      size="lg"
+      icon={<Download className="h-5 w-5" aria-hidden="true" />}
+      footer={
+        <>
+          <button type="button" className="btn btn-ghost" onClick={onClose}>
+            Cancel
           </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-4 space-y-6">
-          {/* Bounding Box */}
-          <div>
-            <label className="block text-sm font-medium text-ink-muted mb-2">Bounding Box (W, S, E, N)</label>
-            <div className="grid grid-cols-4 gap-2">
-              <input
-                type="number"
-                step="0.0001"
-                min={-180}
-                max={180}
-                value={bbox.west}
-                onChange={(e) => setBbox({ ...bbox, west: parseFloat(e.target.value) })}
-                className="input"
-                placeholder="West"
-              />
-              <input
-                type="number"
-                step="0.0001"
-                min={-90}
-                max={90}
-                value={bbox.south}
-                onChange={(e) => setBbox({ ...bbox, south: parseFloat(e.target.value) })}
-                className="input"
-                placeholder="South"
-              />
-              <input
-                type="number"
-                step="0.0001"
-                min={-180}
-                max={180}
-                value={bbox.east}
-                onChange={(e) => setBbox({ ...bbox, east: parseFloat(e.target.value) })}
-                className="input"
-                placeholder="East"
-              />
-              <input
-                type="number"
-                step="0.0001"
-                min={-90}
-                max={90}
-                value={bbox.north}
-                onChange={(e) => setBbox({ ...bbox, north: parseFloat(e.target.value) })}
-                className="input"
-                placeholder="North"
-              />
-            </div>
-            <p className="text-xs text-ink-faint mt-1">Current view: {bbox.west.toFixed(4)}, {bbox.south.toFixed(4)}, {bbox.east.toFixed(4)}, {bbox.north.toFixed(4)}</p>
+          <button type="button" className="btn btn-primary" onClick={handleSubmit}>
+            Start export
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <fieldset>
+          <legend className="label">Bounding box (west, south, east, north)</legend>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {(['west', 'south', 'east', 'north'] as const).map((edge) => (
+              <div key={edge}>
+                <label htmlFor={`export-bbox-${edge}`} className="sr-only">
+                  {edge}
+                </label>
+                <input
+                  id={`export-bbox-${edge}`}
+                  type="number"
+                  step="0.0001"
+                  min={edge === 'south' || edge === 'north' ? -90 : -180}
+                  max={edge === 'south' || edge === 'north' ? 90 : 180}
+                  value={bbox[edge]}
+                  onChange={(event) => setBbox({ ...bbox, [edge]: Number.parseFloat(event.target.value) || 0 })}
+                  className="input"
+                  placeholder={edge}
+                  aria-label={`${edge} bound`}
+                />
+              </div>
+            ))}
           </div>
+          <p className="mt-1.5 text-xs text-ink-faint">
+            Current view: {bbox.west.toFixed(2)}, {bbox.south.toFixed(2)}, {bbox.east.toFixed(2)}, {bbox.north.toFixed(2)}
+          </p>
+        </fieldset>
 
-          {/* Time Range */}
-          <div>
-            <label className="block text-sm font-medium text-ink-muted mb-2">Time Range</label>
-            <div className="flex gap-2">
+        <fieldset>
+          <legend className="label">Time range</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div>
+              <label htmlFor="export-start" className="sr-only">
+                Start date
+              </label>
               <input
+                id="export-start"
                 type="date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="flex-1 input"
+                onChange={(event) => setStartDate(event.target.value)}
+                className="input"
+                aria-invalid={dateInvalid}
               />
+            </div>
+            <div>
+              <label htmlFor="export-end" className="sr-only">
+                End date
+              </label>
               <input
+                id="export-end"
                 type="date"
                 value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="flex-1 input"
+                onChange={(event) => setEndDate(event.target.value)}
+                className="input"
+                aria-invalid={dateInvalid}
               />
             </div>
           </div>
+          {dateInvalid && (
+            <p className="field-error" role="alert">
+              The start date must come before the end date.
+            </p>
+          )}
+        </fieldset>
 
-          {/* Visualization Style */}
+        <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="block text-sm font-medium text-ink-muted mb-2">Visualization Style</label>
-            <select
-              value={style}
-              onChange={(e) => setStyle(e.target.value)}
-              className="input"
-            >
-              {VISUALIZATION_STYLES.map((style) => (
-                <option key={style} value={style}>
-                  {VISUALIZATION_STYLE_METADATA[style as keyof typeof VISUALIZATION_STYLE_METADATA]?.label || style}
+            <label htmlFor="export-style" className="label">
+              Visualization style
+            </label>
+            <select id="export-style" value={style} onChange={(event) => setStyle(event.target.value)} className="input">
+              {VISUALIZATION_STYLES.map((option) => (
+                <option key={option} value={option}>
+                  {VISUALIZATION_STYLE_METADATA[option as keyof typeof VISUALIZATION_STYLE_METADATA]?.label || option}
                 </option>
               ))}
             </select>
           </div>
-
-          {/* Resolution */}
           <div>
-            <label className="block text-sm font-medium text-ink-muted mb-2">Resolution (meters/pixel, optional)</label>
+            <label htmlFor="export-resolution" className="label">
+              Resolution (m/px, optional)
+            </label>
             <input
+              id="export-resolution"
               type="number"
-              min="1"
-              max="10000"
+              min={1}
+              max={10000}
               value={resolution}
-              onChange={(e) => setResolution(e.target.value)}
-              placeholder="Auto (based on zoom)"
+              onChange={(event) => setResolution(event.target.value)}
+              placeholder="Auto from zoom"
               className="input"
             />
           </div>
-
-          {/* CRS */}
           <div>
-            <label className="block text-sm font-medium text-ink-muted mb-2">Coordinate Reference System</label>
-            <select
-              value={crs}
-              onChange={(e) => setCrs(e.target.value)}
-              className="input"
-            >
+            <label htmlFor="export-crs" className="label">
+              Coordinate reference system
+            </label>
+            <select id="export-crs" value={crs} onChange={(event) => setCrs(event.target.value)} className="input">
               <option value="EPSG:4326">EPSG:4326 (WGS84)</option>
               <option value="EPSG:3857">EPSG:3857 (Web Mercator)</option>
-              <option value="EPSG:32662">EPSG:32662 (WGS84 / UTM zone 62N)</option>
-              <option value="EPSG:6933">EPSG:6933 (WGS84 / NSIDC EASE-Grid 2.0 Global)</option>
+              <option value="EPSG:32662">EPSG:32662 (WGS84 / UTM 62N)</option>
+              <option value="EPSG:6933">EPSG:6933 (EASE-Grid 2.0)</option>
             </select>
           </div>
-
-          {/* Compression */}
           <div>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={compression.enabled}
-                onChange={(e) => setCompression({ ...compression, enabled: e.target.checked })}
-                className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500"
-              />
-              <span className="text-sm text-ink-muted">Enable Compression</span>
+            <label htmlFor="export-layer" className="label">
+              Export layer
             </label>
-            {compression.enabled && (
-              <div className="mt-2 ml-6">
-                <label className="block text-sm font-medium text-ink-muted mb-1">Quality</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  value={compression.quality}
-                  onChange={(e) => setCompression({ ...compression, quality: parseInt(e.target.value) })}
-                  className="w-24 input"
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Export Layer */}
-          <div>
-            <label className="block text-sm font-medium text-ink-muted mb-2">Export Layer</label>
             <select
+              id="export-layer"
               value={exportLayer}
-              onChange={(e) => setExportLayer(e.target.value)}
+              onChange={(event) => setExportLayer(event.target.value)}
               className="input"
             >
               <option value="landsat">Landsat</option>
               <option value="sentinel2">Sentinel-2</option>
               <option value="planet">Planet NICFI</option>
-              <option value="night_lights">Night Lights</option>
+              <option value="night_lights">Night lights</option>
             </select>
           </div>
-
-          {/* Format */}
           <div>
-            <label className="block text-sm font-medium text-ink-muted mb-2">Export Format</label>
-            <select
-              value={format}
-              onChange={(e) => setFormat(e.target.value)}
-              className="input"
-            >
-              {EXPORT_FORMATS.map((f) => (
-                <option key={f} value={f}>
-                  {f.toUpperCase()}
+            <label htmlFor="export-format" className="label">
+              Export format
+            </label>
+            <select id="export-format" value={format} onChange={(event) => setFormat(event.target.value)} className="input">
+              {EXPORT_FORMATS.map((option) => (
+                <option key={option} value={option}>
+                  {option.toUpperCase()}
                 </option>
               ))}
             </select>
           </div>
-        </div>
-
-        <div className="flex justify-end gap-2 p-4 border-t border-line">
-          <button onClick={onClose} className="btn btn-ghost">
-            Cancel
-          </button>
-          <button onClick={handleSubmit} className="btn btn-primary">
-            Start Export
-          </button>
+          <div>
+            <label htmlFor="export-quality" className="label">
+              Compression
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="export-compression"
+                type="checkbox"
+                checked={compression.enabled}
+                onChange={(event) => setCompression({ ...compression, enabled: event.target.checked })}
+                className="h-4 w-4 rounded border-line"
+              />
+              <label htmlFor="export-compression" className="text-xs text-ink-muted">
+                Enabled
+              </label>
+              <input
+                id="export-quality"
+                type="number"
+                min={1}
+                max={100}
+                value={compression.quality}
+                disabled={!compression.enabled}
+                onChange={(event) =>
+                  setCompression({ ...compression, quality: Math.min(100, Math.max(1, Number(event.target.value) || 1)) })
+                }
+                className="input w-24"
+                aria-label="Compression quality"
+              />
+            </div>
+          </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

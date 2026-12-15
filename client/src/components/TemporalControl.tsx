@@ -1,162 +1,153 @@
-import { useRef, useEffect, useCallback } from 'react';
+import { useEffect, useState } from 'react';
+import { Pause, Play, RotateCcw, SkipBack, SkipForward } from 'lucide-react';
+import { TEMPORAL_RESOLUTIONS, VISUALIZATION_STYLES, VISUALIZATION_STYLE_METADATA } from '@chronos/shared';
 import { useChronosStore } from '../store/chronosStore';
-import { Play, Pause, SkipBack, SkipForward, RotateCcw, FastForward, Rewind, ChevronLeft, ChevronRight, Calendar, Clock, Zap, Globe, Brain, Layers, Settings, HelpCircle, ChevronDown, ChevronUp, Download, Share2, Mic, MicOff, Maximize, Minimize, History, Zap as ZapIcon, Globe as GlobeIcon, Brain as BrainIcon, Layers as LayersIcon2, Search as SearchIcon, Settings as SettingsIcon, History as HistoryIcon, Zap as ZapIcon2, Globe as GlobeIcon2, Brain as BrainIcon2, Layers as LayersIcon3, Search as SearchIcon2, Settings as SettingsIcon2, History as HistoryIcon2, Zap as ZapIcon3, Globe as GlobeIcon3, Brain as BrainIcon3, Layers as LayersIcon4, Search as SearchIcon3, Settings as SettingsIcon3 } from 'lucide-react';
-import { useToast } from './Toast';
-import { temporalResolutionSchema, TEMPORAL_RESOLUTIONS, VISUALIZATION_STYLES, VISUALIZATION_STYLE_METADATA, CHANGE_TYPES, CHANGE_TYPE_METADATA } from '@chronos/shared';
-import { z } from 'zod';
+
+const MIN_YEAR = 1984;
+const MAX_YEAR = 2050;
+
+function YearInput({
+  id,
+  label,
+  value,
+  min,
+  max,
+  onCommit,
+  className = ''
+}: {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onCommit: (year: number) => void;
+  className?: string;
+}) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = () => {
+    const parsed = Number.parseInt(draft, 10);
+    if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+      onCommit(parsed);
+    } else {
+      setDraft(String(value));
+    }
+  };
+
+  return (
+    <input
+      id={id}
+      type="number"
+      inputMode="numeric"
+      min={min}
+      max={max}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur();
+      }}
+      className={`input px-2 py-1.5 text-center font-mono ${className}`}
+      aria-label={label}
+    />
+  );
+}
 
 export function TemporalControl() {
-  const { addToast } = useToast();
   const {
     temporal,
-    timeRange,
     visualizationStyle,
-    animationPlaying,
-    animationSpeed,
-    comparisonMode,
-    comparisonA,
-    comparisonB,
     setCurrentYear,
     setTimeRange,
     setResolution,
     setPlaying,
     setSpeed,
     setDirection,
-    setVisualizationStyle,
-    setTimeRange: setTimeRangeStore,
-    setAnimationPlaying,
-    setAnimationSpeed,
-    setComparisonMode,
-    setComparisonA,
-    setComparisonB
+    setVisualizationStyle
   } = useChronosStore();
 
-  const yearInputRef = useRef<HTMLInputElement>(null);
-  const startYearRef = useRef<HTMLInputElement>(null);
-  const endYearRef = useRef<HTMLInputElement>(null);
+  const { currentYear, startYear, endYear, resolution, playing, speed, direction } = temporal;
+  const step = direction === 'forward' ? 1 : -1;
 
-  const handleYearChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const year = parseInt(e.target.value, 10);
-    if (!isNaN(year) && year >= 1984 && year <= 2050) {
-      setCurrentYear(year);
-    }
-  }, [setCurrentYear]);
+  // Advance the timeline while playing, honouring speed and direction.
+  useEffect(() => {
+    if (!playing) return;
+    const interval = window.setInterval(() => {
+      const state = useChronosStore.getState().temporal;
+      const next = state.currentYear + (state.direction === 'forward' ? 1 : -1);
+      if (next > state.endYear || next < state.startYear) {
+        setPlaying(false);
+        setCurrentYear(next > state.endYear ? state.endYear : state.startYear);
+        return;
+      }
+      setCurrentYear(next);
+    }, 800 / speed);
+    return () => window.clearInterval(interval);
+  }, [playing, speed, setCurrentYear, setPlaying]);
 
-  const handleStartYearChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const year = parseInt(e.target.value, 10);
-    if (!isNaN(year) && year >= 1984 && year <= 2050) {
-      setTimeRange({ start: year, end: Math.max(year, temporal.endYear) });
-    }
-  }, [temporal.endYear]);
-
-  const handleEndYearChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const year = parseInt(e.target.value, 10);
-    if (!isNaN(year) && year >= 1984 && year <= 2050) {
-      setTimeRange({ start: Math.min(temporal.startYear, year), end: year });
-    }
-  }, [temporal.startYear]);
-
-  const handleResolutionChange = (resolution: 'year' | 'quarter' | 'month' | 'week' | 'day') => {
-    setResolution(resolution);
-  };
-
-  const handleStyleChange = (style: string) => {
-    // Set visualization style
-  };
-
-  const handleTimeRangeChange = (range: { start: number; end: number }) => {
-    // Update time range
-  };
-
-  const togglePlay = () => {
-    // Toggle play/pause
-  };
-
-  const handleSpeedChange = (speed: number) => {
-    // Update animation speed
-  };
-
-  const handleDirectionChange = (direction: 'forward' | 'backward') => {
-    // Set direction
-  };
-
-  const handleComparisonToggle = () => {
-    // Toggle comparison mode
-  };
-
-  const handleComparisonAChange = (data: { year: number; layer: string } | null) => {
-    // Update comparison A
-  };
-
-  const handleComparisonBChange = (data: { year: number; layer: string } | null) => {
-    // Update comparison B
+  const stepOnce = () => {
+    setCurrentYear(Math.min(endYear, Math.max(startYear, currentYear + step)));
   };
 
   return (
-    <div className="flex items-center gap-3 flex-1 max-w-4xl mx-auto">
-      {/* Year Display & Input */}
-      <div className="flex items-center gap-2">
-        <label htmlFor="year-input" className="sr-only">Current Year</label>
-        <input
-          ref={yearInputRef}
+    <div className="flex min-w-0 items-center gap-2" role="group" aria-label="Temporal controls">
+      <div className="flex shrink-0 items-center gap-1.5">
+        <YearInput
           id="year-input"
-          type="number"
-          min={1984}
-          max={2050}
-          value={temporal.currentYear}
-          onChange={handleYearChange}
-          className="input w-20 px-2 py-1.5 font-mono text-center"
-          aria-label="Current year"
+          label="Current year"
+          value={currentYear}
+          min={MIN_YEAR}
+          max={MAX_YEAR}
+          onCommit={setCurrentYear}
+          className="w-[4.5rem]"
         />
-
-        {/* Resolution Selector */}
         <select
-          value={temporal.resolution}
-          onChange={(e) => handleResolutionChange(e.target.value as 'year' | 'quarter' | 'month' | 'week' | 'day')}
-          className="input px-2 py-1.5"
+          value={resolution}
+          onChange={(event) => setResolution(event.target.value as typeof resolution)}
+          className="input w-auto px-2 py-1.5"
           aria-label="Temporal resolution"
         >
-          {TEMPORAL_RESOLUTIONS.map((res) => (
-            <option key={res} value={res}>{res.charAt(0).toUpperCase() + res.slice(1)}</option>
+          {TEMPORAL_RESOLUTIONS.map((option) => (
+            <option key={option} value={option}>
+              {option.charAt(0).toUpperCase() + option.slice(1)}
+            </option>
           ))}
         </select>
       </div>
 
-      {/* Time Range Controls */}
-      <div className="flex items-center gap-1 ml-4 border-l border-line pl-4">
-        <label htmlFor="start-year" className="sr-only">Start Year</label>
-        <input
-          ref={startYearRef}
+      <div className="hidden shrink-0 items-center gap-1 border-l border-line pl-2 sm:flex">
+        <YearInput
           id="start-year"
-          type="number"
-          min={1984}
-          max={2050}
-          value={temporal.startYear}
-          onChange={handleStartYearChange}
-          className="input w-16 px-2 py-1.5 font-mono text-center"
-          aria-label="Start year"
+          label="Start year"
+          value={startYear}
+          min={MIN_YEAR}
+          max={endYear}
+          onCommit={(year) => setTimeRange({ start: year, end: Math.max(year, endYear) })}
+          className="w-16"
         />
-        <span className="text-ink-faint">–</span>
-        <label htmlFor="end-year" className="sr-only">End Year</label>
-        <input
-          ref={endYearRef}
+        <span className="text-ink-faint" aria-hidden="true">
+          –
+        </span>
+        <YearInput
           id="end-year"
-          type="number"
-          min={1984}
-          max={2050}
-          value={temporal.endYear}
-          onChange={handleEndYearChange}
-          className="input w-16 px-2 py-1.5 font-mono text-center"
-          aria-label="End year"
+          label="End year"
+          value={endYear}
+          min={startYear}
+          max={MAX_YEAR}
+          onCommit={(year) => setTimeRange({ start: Math.min(startYear, year), end: year })}
+          className="w-16"
         />
       </div>
 
-      {/* Visualization Style Selector */}
-      <div className="ml-4 border-l border-line pl-4">
+      <div className="hidden shrink-0 border-l border-line pl-2 md:block">
         <select
           value={visualizationStyle}
-          onChange={(e) => setVisualizationStyle(e.target.value)}
-          className="input px-2 py-1.5"
+          onChange={(event) => setVisualizationStyle(event.target.value)}
+          className="input w-auto px-2 py-1.5"
           aria-label="Visualization style"
         >
           {VISUALIZATION_STYLES.map((style) => (
@@ -167,67 +158,72 @@ export function TemporalControl() {
         </select>
       </div>
 
-      {/* Playback Controls */}
-      <div className="flex items-center gap-1 ml-4 border-l border-line pl-4">
+      <div className="flex shrink-0 items-center gap-0.5 border-l border-line pl-2">
         <button
-          onClick={() => { /* setDirection('backward'); temporal.setPlaying(true); */ }}
-          className="p-2 rounded-lg hover:bg-white/5 transition-colors"
+          type="button"
+          onClick={() => {
+            setDirection('backward');
+            setPlaying(true);
+          }}
+          className="rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-white/5 hover:text-ink"
           aria-label="Play backward"
+          title="Play backward"
         >
-          <Rewind className="w-5 h-5" />
+          <SkipBack className="h-4 w-4" aria-hidden="true" />
         </button>
         <button
-          onClick={() => { /* temporal.setPlaying(!playing); */ }}
-          className={`p-2 rounded-lg transition-colors ${/* playing ? 'bg-brand-500/15 text-brand-200' : */ ''}`}
-          aria-label={/* playing ? 'Pause' : */ 'Play'}
+          type="button"
+          onClick={() => setPlaying(!playing)}
+          className={`rounded-lg p-1.5 transition-colors ${
+            playing ? 'bg-brand-500/15 text-brand-200' : 'text-ink-muted hover:bg-white/5 hover:text-ink'
+          }`}
+          aria-label={playing ? 'Pause timeline' : 'Play timeline'}
+          aria-pressed={playing}
+          title={playing ? 'Pause' : 'Play'}
         >
-          {/* playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" /> */}
-          <Play className="w-5 h-5" />
+          {playing ? <Pause className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
         </button>
         <button
-          onClick={() => { /* setDirection('forward'); temporal.setPlaying(true); */ }}
-          className="p-2 rounded-lg hover:bg-white/5 transition-colors"
-          aria-label="Play forward"
+          type="button"
+          onClick={stepOnce}
+          className="rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-white/5 hover:text-ink"
+          aria-label={direction === 'forward' ? 'Step forward one year' : 'Step backward one year'}
+          title={direction === 'forward' ? 'Step forward' : 'Step backward'}
         >
-          <FastForward className="w-5 h-5" />
+          <SkipForward className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
-      {/* Speed Control */}
-      <div className="flex items-center gap-1 ml-4 border-l border-line pl-4">
-        <label htmlFor="speed" className="sr-only">Animation Speed</label>
+      <div className="hidden shrink-0 items-center gap-1 border-l border-line pl-2 lg:flex">
+        <label htmlFor="animation-speed" className="sr-only">
+          Animation speed
+        </label>
         <select
-          value={1}
-          onChange={(e) => { /* setAnimationSpeed(Number(e.target.value)); */ }}
-          className="input px-2 py-1.5"
-          aria-label="Animation speed"
+          id="animation-speed"
+          value={speed}
+          onChange={(event) => setSpeed(Number(event.target.value))}
+          className="input w-auto px-2 py-1.5"
         >
-          {[0.25, 0.5, 1, 2, 5, 10].map((speed) => (
-            <option key={speed} value={speed}>{speed}x</option>
+          {[0.25, 0.5, 1, 2, 5, 10].map((option) => (
+            <option key={option} value={option}>
+              {option}×
+            </option>
           ))}
         </select>
+        <button
+          type="button"
+          onClick={() => {
+            setPlaying(false);
+            setTimeRange({ start: MIN_YEAR, end: 2024 });
+            setCurrentYear(2024);
+          }}
+          className="rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-white/5 hover:text-ink"
+          aria-label="Reset timeline to 1984–2024"
+          title="Reset timeline"
+        >
+          <RotateCcw className="h-4 w-4" aria-hidden="true" />
+        </button>
       </div>
-
-      {/* Comparison Mode */}
-      <div className="flex items-center gap-2 ml-4 border-l border-line pl-4">
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={false}
-            onChange={() => { /* setComparisonMode(!comparisonMode); */ }}
-            className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500"
-          />
-          <span className="text-sm text-ink-muted">Compare</span>
-        </label>
-      </div>
-
-      {/* Voice Control */}
-      <button
-        className="ml-4 p-2 rounded-lg hover:bg-white/5 transition-colors"
-        aria-label="Voice control"
-      >
-        <Mic className="w-5 h-5" />
-      </button>
     </div>
   );
 }

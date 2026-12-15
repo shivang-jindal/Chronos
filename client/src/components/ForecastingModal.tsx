@@ -1,7 +1,13 @@
-import { useState, useEffect } from 'react';
-import { X, ChevronDown, ChevronUp, Eye, EyeOff, SlidersHorizontal, Trash2, Download, Edit, Copy, Sparkles, MessageSquare, Mic, Volume2, VolumeX, Brain, Zap, Layers, Globe, History, Settings, HelpCircle, Calendar, MapPin, Filter, Download as DownloadIcon } from 'lucide-react';
-import { useChronosStore } from '../store/chronosStore';
-import { FORECASTING_MODELS, SCENARIO_FORCINGS, TEMPORAL_LAYERS, VISUALIZATION_STYLES, EXPORT_FORMATS } from '@chronos/shared';
+import { useState } from 'react';
+import { Loader2, Zap } from 'lucide-react';
+import {
+  EXPORT_FORMATS,
+  FORECASTING_MODELS,
+  SCENARIO_FORCINGS,
+  TEMPORAL_LAYERS,
+  type ForecastingResult
+} from '@chronos/shared';
+import { Modal } from './Modal';
 import { useToast } from './Toast';
 
 interface ForecastingModalProps {
@@ -9,23 +15,25 @@ interface ForecastingModalProps {
   onClose: () => void;
 }
 
-export function ForecastingModal({ isOpen, onClose }: ForecastingModalProps) {
-  if (!isOpen) return null;
+function titleCase(value: string): string {
+  return value.replace(/_/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
+}
 
+export function ForecastingModal({ isOpen, onClose }: ForecastingModalProps) {
   const { addToast } = useToast();
   const [params, setParams] = useState({
     layer: 'landsat_annual',
-    location: { type: 'point', coordinates: [0, 0] } as any,
+    location: { type: 'point', coordinates: [0, 0] as [number, number] },
     horizonYears: 10,
     model: 'earthformer',
-    scenario: 'ssp2_45' as any,
+    scenario: 'ssp2_45',
     policyLevers: {} as Record<string, number>,
     confidenceLevel: 0.9,
     ensembleSize: 50,
     outputFormat: 'cog'
   });
   const [running, setRunning] = useState(false);
-  const [results, setResults] = useState<any>(null);
+  const [results, setResults] = useState<ForecastingResult | null>(null);
   const [activeTab, setActiveTab] = useState<'setup' | 'results'>('setup');
 
   const handleSubmit = async () => {
@@ -36,246 +44,307 @@ export function ForecastingModal({ isOpen, onClose }: ForecastingModalProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(params)
       });
-      if (response.ok) {
-        const data = await response.json();
-        setResults(data);
-        setActiveTab('results' as 'setup' | 'results');
-        addToast({ type: 'success', title: 'Forecast Complete', message: `Generated ${params.horizonYears}-year forecast` });
-      } else {
-        throw new Error('Forecasting failed');
-      }
+      if (!response.ok) throw new Error(`Forecasting failed (${response.status}).`);
+      const data = (await response.json()) as ForecastingResult;
+      setResults(data);
+      setActiveTab('results');
+      addToast({ type: 'success', title: 'Forecast complete', message: `Generated a ${params.horizonYears}-year forecast.` });
     } catch (error) {
-      addToast({ type: 'error', title: 'Failed', message: error instanceof Error ? error.message : 'Unexpected error' });
+      addToast({ type: 'error', title: 'Forecast failed', message: error instanceof Error ? error.message : 'Unexpected error' });
     } finally {
       setRunning(false);
     }
   };
 
-  useEffect(() => {
-    // effect logic here if needed
-  }, [addToast]);
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm">
-      <div className="bg-surface rounded-xl shadow-[var(--shadow-pop)] max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b border-line">
-          <h2 className="text-lg font-semibold text-ink">Forecasting</h2>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-white/5">
-            <X className="w-5 h-5" />
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title="Forecasting"
+      description="Run the illustrative forecast model for a layer and location."
+      size="lg"
+      icon={<Zap className="h-5 w-5" aria-hidden="true" />}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="btn btn-ghost">
+            Close
           </button>
-        </div>
+          <button type="button" onClick={() => void handleSubmit()} disabled={running} className="btn btn-primary">
+            {running ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Zap className="h-4 w-4" aria-hidden="true" />}
+            {running ? 'Running…' : 'Run forecast'}
+          </button>
+        </>
+      }
+    >
+      <div className="flex gap-1 border-b border-line" role="tablist" aria-label="Forecast sections">
+        {(['setup', 'results'] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab}
+            aria-controls={`forecast-panel-${tab}`}
+            onClick={() => setActiveTab(tab)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium capitalize transition-colors ${
+              activeTab === tab ? 'border-brand-400 text-brand-200' : 'border-transparent text-ink-faint hover:text-ink'
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
 
-        <div className="flex border-b border-line">
-          {['setup', 'results'].map((t) => (
-            <button
-              key={t}
-              onClick={() => setActiveTab(t as 'setup' | 'results')}
-              className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === t
-                  ? 'border-brand-500 text-brand-300'
-                  : 'text-ink-faint hover:text-ink'
-              }`}
-            >
-              {t.charAt(0).toUpperCase() + t.slice(1)}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-4 space-y-6">
-          {activeTab === 'setup' && (
-            <div className="space-y-6">
+      <div id={`forecast-panel-${activeTab}`} role="tabpanel" className="mt-4 space-y-4">
+        {activeTab === 'setup' && (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="block text-sm font-medium text-ink-muted mb-2">Layer</label>
+                <label htmlFor="forecast-layer" className="label">
+                  Layer
+                </label>
                 <select
+                  id="forecast-layer"
                   value={params.layer}
-                  onChange={(e) => setParams({ ...params, layer: e.target.value })}
+                  onChange={(event) => setParams({ ...params, layer: event.target.value })}
                   className="input"
                 >
-                  {TEMPORAL_LAYERS.map((l) => (
-                    <option key={l} value={l}>{l.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}</option>
+                  {TEMPORAL_LAYERS.map((layer) => (
+                    <option key={layer} value={layer}>
+                      {titleCase(layer)}
+                    </option>
                   ))}
                 </select>
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-ink-muted mb-2">Location</label>
-                  <select
-                    value={params.location.type}
-                    onChange={(e) => setParams({ ...params, location: { ...params.location, type: e.target.value } })}
-                    className="input"
-                  >
-                    <option value="point">Point</option>
-                    <option value="bbox">Bounding Box</option>
-                    <option value="polygon">Polygon</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-ink-muted mb-2">Coordinates</label>
-                  <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="forecast-model" className="label">
+                  Model
+                </label>
+                <select
+                  id="forecast-model"
+                  value={params.model}
+                  onChange={(event) => setParams({ ...params, model: event.target.value })}
+                  className="input"
+                >
+                  {FORECASTING_MODELS.map((model) => (
+                    <option key={model} value={model}>
+                      {titleCase(model)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="forecast-location-type" className="label">
+                  Location type
+                </label>
+                <select
+                  id="forecast-location-type"
+                  value={params.location.type}
+                  onChange={(event) =>
+                    setParams({ ...params, location: { ...params.location, type: event.target.value } })
+                  }
+                  className="input"
+                >
+                  <option value="point">Point</option>
+                  <option value="bbox">Bounding box</option>
+                  <option value="polygon">Polygon</option>
+                </select>
+              </div>
+              <div>
+                <span className="label">Coordinates (lon, lat)</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="forecast-lon" className="sr-only">
+                      Longitude
+                    </label>
                     <input
+                      id="forecast-lon"
                       type="number"
                       step="0.0001"
+                      min={-180}
+                      max={180}
                       placeholder="Longitude"
-                      value={params.location.coordinates?.[0] || ''}
-                      onChange={(e) => setParams({ ...params, location: { ...params.location, coordinates: [parseFloat(e.target.value), params.location.coordinates?.[1] || 0] } })}
+                      value={params.location.coordinates[0]}
+                      onChange={(event) =>
+                        setParams({
+                          ...params,
+                          location: { ...params.location, coordinates: [Number(event.target.value) || 0, params.location.coordinates[1]] }
+                        })
+                      }
                       className="input"
                     />
+                  </div>
+                  <div>
+                    <label htmlFor="forecast-lat" className="sr-only">
+                      Latitude
+                    </label>
                     <input
+                      id="forecast-lat"
                       type="number"
                       step="0.0001"
+                      min={-90}
+                      max={90}
                       placeholder="Latitude"
-                      value={params.location.coordinates?.[1] || ''}
-                      onChange={(e) => setParams({ ...params, location: { ...params.location, coordinates: [params.location.coordinates?.[0] || 0, parseFloat(e.target.value)] } })}
+                      value={params.location.coordinates[1]}
+                      onChange={(event) =>
+                        setParams({
+                          ...params,
+                          location: { ...params.location, coordinates: [params.location.coordinates[0], Number(event.target.value) || 0] }
+                        })
+                      }
                       className="input"
                     />
                   </div>
                 </div>
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-ink-muted mb-2">Horizon (years)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="50"
-                    value={params.horizonYears}
-                    onChange={(e) => setParams({ ...params, horizonYears: parseInt(e.target.value) })}
-                    className="input"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-ink-muted mb-2">Model</label>
-                  <select
-                    value={params.model}
-                    onChange={(e) => setParams({ ...params, model: e.target.value })}
-                    className="input"
-                  >
-                    {FORECASTING_MODELS.map((m) => (
-                      <option key={m} value={m}>{m.charAt(0).toUpperCase() + m.slice(1)}</option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label htmlFor="forecast-horizon" className="label">
+                  Horizon (years)
+                </label>
+                <input
+                  id="forecast-horizon"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={params.horizonYears}
+                  onChange={(event) => setParams({ ...params, horizonYears: Number(event.target.value) || 1 })}
+                  className="input"
+                />
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-ink-muted mb-2">Scenario</label>
-                  <select
-                    value={params.scenario}
-                    onChange={(e) => setParams({ ...params, scenario: e.target.value })}
-                    className="input"
-                  >
-                    {SCENARIO_FORCINGS.map((s) => (
-                      <option key={s} value={s}>{s.toUpperCase()}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-ink-muted mb-2">Confidence Level</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.5"
-                    max="0.99"
-                    value={params.confidenceLevel}
-                    onChange={(e) => setParams({ ...params, confidenceLevel: parseFloat(e.target.value) })}
-                    className="input"
-                  />
-                </div>
+              <div>
+                <label htmlFor="forecast-scenario" className="label">
+                  Scenario
+                </label>
+                <select
+                  id="forecast-scenario"
+                  value={params.scenario}
+                  onChange={(event) => setParams({ ...params, scenario: event.target.value })}
+                  className="input"
+                >
+                  {SCENARIO_FORCINGS.map((scenario) => (
+                    <option key={scenario} value={scenario}>
+                      {scenario.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
               </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-ink-muted mb-2">Ensemble Size</label>
-                  <input
-                    type="number"
-                    min="10"
-                    max="1000"
-                    value={params.ensembleSize}
-                    onChange={(e) => setParams({ ...params, ensembleSize: parseInt(e.target.value) })}
-                    className="input"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-ink-muted mb-2">Output Format</label>
-                  <select
-                    value={params.outputFormat}
-                    onChange={(e) => setParams({ ...params, outputFormat: e.target.value })}
-                    className="input"
-                  >
-                    {EXPORT_FORMATS.map((f) => (
-                      <option key={f} value={f}>{f.toUpperCase()}</option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label htmlFor="forecast-confidence" className="label">
+                  Confidence level
+                </label>
+                <input
+                  id="forecast-confidence"
+                  type="number"
+                  step={0.01}
+                  min={0.5}
+                  max={0.99}
+                  value={params.confidenceLevel}
+                  onChange={(event) =>
+                    setParams({ ...params, confidenceLevel: Math.min(0.99, Math.max(0.5, Number(event.target.value) || 0.9)) })
+                  }
+                  className="input"
+                />
               </div>
-            </div>
-          )}
-
-          {activeTab === 'results' && results && (
-            <div className="space-y-6">
-              <div className="p-4 bg-surface-raised rounded-lg">
-                <h3 className="text-lg font-semibold text-ink mb-2">Forecast Results</h3>
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <p className="text-ink-faint">Model</p>
-                    <p className="font-medium">{results.model || params.model}</p>
-                  </div>
-                  <div>
-                    <p className="text-ink-faint">Scenario</p>
-                    <p className="font-medium">{results.scenario || params.scenario}</p>
-                  </div>
-                  <div>
-                    <p className="text-ink-faint">Horizon</p>
-                    <p className="font-medium">{params.horizonYears} years</p>
-                  </div>
-                  <div>
-                    <p className="text-ink-faint">Confidence</p>
-                    <p className="font-medium">{(params.confidenceLevel * 100).toFixed(0)}%</p>
-                  </div>
-                  <div>
-                    <p className="text-ink-faint">Ensemble Size</p>
-                    <p className="font-medium">{params.ensembleSize}</p>
-                  </div>
-                  <div>
-                    <p className="text-ink-faint">Output Format</p>
-                    <p className="font-medium">{params.outputFormat.toUpperCase()}</p>
-                  </div>
-                </div>
+              <div>
+                <label htmlFor="forecast-ensemble" className="label">
+                  Ensemble size
+                </label>
+                <input
+                  id="forecast-ensemble"
+                  type="number"
+                  min={10}
+                  max={1000}
+                  value={params.ensembleSize}
+                  onChange={(event) =>
+                    setParams({ ...params, ensembleSize: Math.min(1000, Math.max(10, Number(event.target.value) || 10)) })
+                  }
+                  className="input"
+                />
               </div>
-              <div className="space-y-4">
-                <h4 className="text-md font-semibold text-ink">Yearly Predictions</h4>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-line">
-                        <th className="text-left p-2 text-ink-faint">Year</th>
-                        <th className="text-left p-2 text-ink-faint">Value</th>
-                        <th className="text-left p-2 text-ink-faint">Lower Bound</th>
-                        <th className="text-left p-2 text-ink-faint">Upper Bound</th>
-                        <th className="text-left p-2 text-ink-faint">Confidence</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {results.predictions?.map((p: any, i: number) => (
-                        <tr key={i} className="border-b border-line">
-                          <td className="p-2">{p.year}</td>
-                          <td className="p-2">{p.value.toFixed(2)}</td>
-                          <td className="p-2">{p.lowerBound?.toFixed(2) ?? 'N/A'}</td>
-                          <td className="p-2">{p.upperBound?.toFixed(2) ?? 'N/A'}</td>
-                          <td className="p-2">{(p.confidence * 100).toFixed(0)}%</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+              <div>
+                <label htmlFor="forecast-format" className="label">
+                  Output format
+                </label>
+                <select
+                  id="forecast-format"
+                  value={params.outputFormat}
+                  onChange={(event) => setParams({ ...params, outputFormat: event.target.value })}
+                  className="input"
+                >
+                  {EXPORT_FORMATS.map((format) => (
+                    <option key={format} value={format}>
+                      {format.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
-          )}
-        </div>
+            <p className="text-xs text-ink-faint">
+              Predictions are modeled from the parameters above, not measured from imagery.
+            </p>
+          </>
+        )}
+
+        {activeTab === 'results' && !results && (
+          <div className="rounded-xl border border-dashed border-line px-4 py-10 text-center">
+            <p className="text-sm font-medium text-ink">No forecast yet</p>
+            <p className="mt-1 text-xs text-ink-muted">Run the model from the Setup tab to see yearly predictions.</p>
+            <button type="button" className="btn mt-3" onClick={() => setActiveTab('setup')}>
+              Back to setup
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'results' && results && (
+          <>
+            <dl className="grid gap-2 sm:grid-cols-3">
+              {[
+                ['Model', results.model],
+                ['Horizon', `${results.horizonYears} years`],
+                ['Ensemble', `${results.metadata.ensembleSize} members`],
+                ['Confidence', `${(results.metadata.confidenceLevel * 100).toFixed(0)}%`],
+                ['Uncertainty', results.metadata.uncertaintyMethod],
+                ['Processing', `${results.metadata.processingTimeMs} ms`]
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-line bg-surface-sunken px-3 py-2">
+                  <dt className="text-xs text-ink-faint">{label}</dt>
+                  <dd className="mt-0.5 text-sm capitalize text-ink">{value}</dd>
+                </div>
+              ))}
+            </dl>
+
+            <div className="overflow-x-auto rounded-xl border border-line">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-faint">
+                    <th className="px-3 py-2 font-medium">Year</th>
+                    <th className="px-3 py-2 text-right font-medium">Value</th>
+                    <th className="px-3 py-2 text-right font-medium">Lower</th>
+                    <th className="px-3 py-2 text-right font-medium">Upper</th>
+                    <th className="px-3 py-2 text-right font-medium">Confidence</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {results.predictions.map((prediction) => (
+                    <tr key={prediction.year} className="border-b border-line/60">
+                      <td className="px-3 py-2 tabular-nums text-ink">{prediction.year}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink">{prediction.value.toFixed(2)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-muted">
+                        {prediction.lowerBound?.toFixed(2) ?? 'N/A'}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-muted">
+                        {prediction.upperBound?.toFixed(2) ?? 'N/A'}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-ink-muted">
+                        {(prediction.confidence * 100).toFixed(0)}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }

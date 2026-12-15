@@ -1,248 +1,205 @@
 import { useState } from 'react';
-import { X, ChevronDown, ChevronUp, Eye, EyeOff, SlidersHorizontal, Trash2, Download, Edit, Copy, Sparkles, MessageSquare, Mic, Volume2, VolumeX, Brain, Zap, Layers, Globe, History, Settings, HelpCircle, Camera, Video, Image, FileText, Map, Share2, Keyboard, Github, AlertCircle, Download as DownloadIcon, Copy as CopyIcon, Trash2 as Trash2Icon, Layers as LayersIcon, Download as DownloadIcon2 } from 'lucide-react';
+import { AlertCircle, ChevronDown, Globe, HelpCircle, Keyboard, MessageSquare, Share2 } from 'lucide-react';
+import { Modal } from './Modal';
 
 interface HelpModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+type Tab = 'getting-started' | 'keyboard-shortcuts' | 'data-and-limits' | 'faq';
+
+const SHORTCUTS = [
+  { keys: 'Space', action: 'Play or pause the timeline' },
+  { keys: '← / →', action: 'Step back or forward one year' },
+  { keys: 'L', action: 'Open the layers panel' },
+  { keys: 'A', action: 'Open the AI assistant' },
+  { keys: 'M', action: 'Open the scenario builder' },
+  { keys: 'S', action: 'Open share' },
+  { keys: 'E', action: 'Open export' },
+  { keys: '?', action: 'Open this help dialog' },
+  { keys: 'Esc', action: 'Close the open dialog or menu' }
+];
+
+const FAQS = [
+  {
+    q: 'Is the change brief real satellite analysis?',
+    a: 'No. Workbench briefs and change-detection polygons come from an illustrative deterministic model of the saved configuration. No satellite pixels are read and nothing is validated against imagery. Scene Search is the place for real STAC metadata.'
+  },
+  {
+    q: 'Where is my data stored?',
+    a: 'Projects, runs and preferences stay on this machine: the server keeps workspace data locally and the client stores preferences in your browser. Nothing is uploaded unless you export or share it yourself.'
+  },
+  {
+    q: 'How do I take a brief to another app?',
+    a: 'Open the Workbench, select a project, then export CSV, JSON, GeoJSON, the printable brief, or a Gods-Eye envelope. Per-run exports are also available in Run history.'
+  },
+  {
+    q: 'Why does a button look disabled?',
+    a: 'Exports and the printable brief need at least one run. Save and run the project first; the controls enable as soon as a run exists.'
+  },
+  {
+    q: 'How do I report a bug?',
+    a: 'Open an issue at github.com/shivang-jindal/Chronos/issues with what you did, what you expected and what happened.'
+  }
+];
+
 export function HelpModal({ isOpen, onClose }: HelpModalProps) {
-  const [activeTab, setActiveTab] = useState<'getting-started' | 'keyboard-shortcuts' | 'layers-guide' | 'ai-guide' | 'scenarios' | 'export' | 'faq'>('getting-started');
+  const [activeTab, setActiveTab] = useState<Tab>('getting-started');
 
-  const tabs = [
-    { id: 'getting-started', label: 'Getting Started', icon: Globe },
-    { id: 'keyboard-shortcuts', label: 'Keyboard Shortcuts', icon: Keyboard },
-    { id: 'layers-guide', label: 'Layers Guide', icon: Layers },
-    { id: 'ai-guide', label: 'AI Assistant', icon: Brain },
-    { id: 'scenarios', label: 'Scenarios', icon: Zap },
-    { id: 'export', label: 'Export & Share', icon: Share2 },
+  const tabs: Array<{ id: Tab; label: string; icon: typeof Globe }> = [
+    { id: 'getting-started', label: 'Getting started', icon: Globe },
+    { id: 'keyboard-shortcuts', label: 'Shortcuts', icon: Keyboard },
+    { id: 'data-and-limits', label: 'Data & limits', icon: AlertCircle },
     { id: 'faq', label: 'FAQ', icon: HelpCircle }
-  ] as const;
-
-  const shortcuts = [
-    { keys: ['1', '7'], action: 'Switch visualization styles' },
-    { keys: ['H'], action: 'Toggle HUD' },
-    { keys: ['D'], action: 'Toggle detection overlay' },
-    { keys: ['C'], action: 'Enter/exit cockpit mode' },
-    { keys: ['`'], action: 'Show frame rate' },
-    { keys: ['Esc'], action: 'Close modal/panel' },
-    { keys: ['Space'], action: 'Play/pause animation' },
-    { keys: ['←/→'], action: 'Step through time' },
-    { keys: ['Shift+←/→'], action: 'Step by 10 years' },
-    { keys: ['+/-'], action: 'Zoom in/out' },
-    { keys: ['R'], action: 'Reset globe view' },
-    { keys: ['F'], action: 'Toggle fullscreen' },
-    { keys: ['S'], action: 'Open share modal' },
-    { keys: ['E'], action: 'Open export modal' },
-    { keys: ['L'], action: 'Toggle layers panel' },
-    { keys: ['A'], action: 'Open AI chat' },
-    { keys: ['M'], action: 'Open scenario builder' },
-    { keys: ['H'], action: 'Open help' }
-  ];
-
-  const faqs = [
-    {
-      q: 'What data sources does Chronos use?',
-      a: 'Chronos uses open satellite data from Landsat (1984-present), Sentinel-2, Planet NICFI, night lights (DMSP/VIIRS), and climate data from NOAA/NASA. All sources are free and open.'
-    },
-    {
-      q: 'Can I use my own data?',
-      a: 'Yes! You can upload GeoTIFF/COG files, GeoJSON, or connect to STAC APIs. See the Data Explorer for upload options.'
-    },
-    {
-      q: 'How accurate are the forecasts?',
-      a: 'Forecasts use ensemble modeling with confidence intervals. Accuracy varies by layer and region - see confidence intervals in forecast results.'
-    },
-    {
-      q: 'Can I use Chronos offline?',
-      a: 'Chronos requires internet for live data and AI features. You can export data for offline use via the Export panel.'
-    },
-    {
-      q: 'Is my data private?',
-      a: 'Yes. Your data, scenarios, and API keys never leave your browser unless you explicitly share them. See our Privacy Policy.'
-    },
-    {
-      q: 'How do I report a bug?',
-      a: 'Use the feedback button in the help menu, or open an issue on GitHub at github.com/shivang-jindal/Chronos/issues'
-    }
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm">
-      <div className="bg-surface rounded-xl shadow-[var(--shadow-pop)] max-w-4xl w-full mx-4 max-h-[90vh] overflow-y-auto flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b border-line">
-          <h2 className="text-lg font-semibold text-ink">Help & Documentation</h2>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-white/5">
-            <X className="w-5 h-5" />
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title="Help & documentation"
+      description="What Chronos does, what it does not, and how to move around it."
+      size="xl"
+      icon={<HelpCircle className="h-5 w-5" aria-hidden="true" />}
+    >
+      <div className="flex gap-1 overflow-x-auto border-b border-line" role="tablist" aria-label="Help sections">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            aria-controls={`help-panel-${tab.id}`}
+            id={`help-tab-${tab.id}`}
+            onClick={() => setActiveTab(tab.id)}
+            className={`-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+              activeTab === tab.id
+                ? 'border-brand-400 text-brand-200'
+                : 'border-transparent text-ink-faint hover:text-ink'
+            }`}
+          >
+            <tab.icon className="h-4 w-4" aria-hidden="true" />
+            {tab.label}
           </button>
-        </div>
+        ))}
+      </div>
 
-        <div className="flex border-b border-line overflow-x-auto">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
-                activeTab === tab.id
-                  ? 'border-brand-500 text-brand-300'
-                  : 'text-ink-faint hover:text-ink'
-              }`}
-            >
-              <tab.icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-4 space-y-6 max-h-[calc(100vh-200px)]">
-          {activeTab === 'getting-started' && (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-xl font-bold text-ink mb-4">Welcome to Chronos</h3>
-                <p className="text-ink-muted mb-6">
-                  Chronos is a 4D temporal Earth engine that lets you explore 40+ years of planetary change on a photorealistic 3D globe.
-                  Travel through time from 1984 to 2050, detect changes, forecast futures, and build scenarios.
-                </p>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {[
-                    { title: '1. Explore the Globe', desc: 'Use mouse/touch to navigate. Scroll to zoom, drag to pan, shift+drag to tilt.' },
-                    { title: '2. Travel Through Time', desc: 'Use the timeline at the top to scrub through 1984-2050. Press Space to play.' },
-                    { title: '3. Switch Layers', desc: 'Open the Layers panel (L) to toggle satellite imagery, night lights, urban extent, and more.' },
-                    { title: '4. Detect Changes', desc: 'Open Change Detection (Ctrl+D) to find deforestation, urban growth, water changes, and more.' },
-                    { title: '5. Forecast the Future', desc: 'Use the Forecasting panel to predict future changes with AI models.' },
-                    { title: '6. Build Scenarios', desc: 'Create what-if scenarios with policy levers and climate models.' }
-                  ].map((item, i) => (
-                    <div key={i} className="bg-surface/60 rounded-lg p-4 border-l-4 border-brand-500">
-                      <h4 className="font-semibold text-ink mb-1">{item.title}</h4>
-                      <p className="text-ink-muted text-sm">{item.desc}</p>
-                    </div>
-                  ))}
+      <div
+        id={`help-panel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`help-tab-${activeTab}`}
+        className="mt-4 space-y-4"
+      >
+        {activeTab === 'getting-started' && (
+          <>
+            <p className="text-sm leading-relaxed text-ink-muted">
+              Chronos is a temporal Earth workbench: pick a place and a time window, run a brief, compare runs, and
+              export the result with its method and provenance attached.
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {[
+                { title: 'Workbench', desc: 'Create or edit a project, run briefs, compare runs, and export per project or per run.' },
+                { title: 'Scene Search', desc: 'Query real Sentinel-2 and Landsat STAC records by time and place and inspect footprints.' },
+                { title: 'Globe', desc: 'Browse the temporal overview and tune layers, opacity and styling.' },
+                { title: 'Change Detection', desc: 'Generate modeled polygons from parameters and keep them as a workbench brief.' },
+                { title: 'Forecasting', desc: 'Run the illustrative forecast model and read yearly predictions with bounds.' },
+                { title: 'Scenario Builder', desc: 'Assemble forcings and policy levers into a named what-if scenario.' }
+              ].map((item) => (
+                <div key={item.title} className="rounded-lg border border-line bg-surface-sunken p-3">
+                  <h4 className="text-sm font-semibold text-ink">{item.title}</h4>
+                  <p className="mt-1 text-xs leading-relaxed text-ink-muted">{item.desc}</p>
                 </div>
-              </div>
+              ))}
+            </div>
+          </>
+        )}
 
-              <div>
-                <h3 className="text-lg font-semibold text-ink mb-4">Key Controls</h3>
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                  {[
-                    ['1-7', 'Visualization styles'],
-                    ['H', 'Toggle HUD'],
-                    ['D', 'Detection overlay'],
-                    ['C', 'Cockpit mode'],
-                    ['Space', 'Play/pause'],
-                    ['Esc', 'Close modal'],
-                    ['←/→', 'Step time'],
-                    ['Shift+←/→', 'Step 10 years'],
-                    ['+/-', 'Zoom'],
-                    ['R', 'Reset view'],
-                    ['F', 'Fullscreen'],
-                    ['L', 'Layers panel'],
-                    ['A', 'AI chat'],
-                    ['M', 'Scenario builder'],
-                    ['S', 'Share'],
-                    ['E', 'Export'],
-                    ['?', 'Help']
-                  ].map(([keys, action]) => (
-                    <div key={action} className="bg-surface/60 rounded-lg p-3">
-                      <kbd className="px-2 py-0.5 bg-surface-raised rounded text-xs font-mono">{keys}</kbd>
-                      <span className="text-sm text-ink-muted ml-2">{action}</span>
-                    </div>
-                  ))}
+        {activeTab === 'keyboard-shortcuts' && (
+          <>
+            <p className="text-sm text-ink-muted">Shortcuts are ignored while you are typing in a field.</p>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {SHORTCUTS.map((shortcut) => (
+                <div key={shortcut.keys} className="flex items-center gap-3 rounded-lg border border-line bg-surface-sunken p-2.5">
+                  <kbd className="kbd shrink-0">{shortcut.keys}</kbd>
+                  <span className="text-sm text-ink-muted">{shortcut.action}</span>
                 </div>
-              </div>
+              ))}
             </div>
-          )}
+          </>
+        )}
 
-          {activeTab === 'keyboard-shortcuts' && (
-            <div>
-              <h3 className="text-lg font-semibold text-ink mb-4">Keyboard Shortcuts</h3>
-              <div className="space-y-2">
-                {[
-                  { category: 'Navigation', shortcuts: [
-                    { keys: 'Mouse drag', action: 'Pan globe' },
-                    { keys: 'Scroll / Pinch', action: 'Zoom in/out' },
-                    { keys: 'Shift + Drag', action: 'Tilt/rotate view' },
-                    { keys: 'R', action: 'Reset view to globe' },
-                    { keys: 'F', action: 'Toggle fullscreen' }
-                  ]},
-                  { category: 'Time Control', shortcuts: [
-                    { keys: 'Space', action: 'Play/pause animation' },
-                    { keys: '← / →', action: 'Step back/forward 1 step' },
-                    { keys: 'Shift + ← / →', action: 'Step back/forward 10 years' },
-                    { keys: '1-7', action: 'Switch visualization style' },
-                    { keys: '`', action: 'Show FPS counter' }
-                  ]},
-                  { category: 'UI Panels', shortcuts: [
-                    { keys: 'L', action: 'Toggle layers panel' },
-                    { keys: 'A', action: 'Open AI chat' },
-                    { keys: 'M', action: 'Open scenario builder' },
-                    { keys: 'S', action: 'Open share modal' },
-                    { keys: 'E', action: 'Open export modal' },
-                    { keys: 'H / ?', action: 'Open help' }
-                  ]},
-                  { category: 'Time Control', shortcuts: [
-                    { keys: 'Space', action: 'Play/pause' },
-                    { keys: '← / →', action: 'Step time' },
-                    { keys: 'Shift + ← / →', action: 'Step 10 years' },
-                    { keys: 'R', action: 'Reset to present' }
-                  ]}
-                ].map((cat) => (
-                  <div key={cat.category} className="bg-surface/60 rounded-lg p-4">
-                    <h4 className="font-semibold text-ink mb-3">{cat.category}</h4>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                      {cat.shortcuts.map((s, i) => (
-                        <div key={i} className="flex items-center gap-3 p-2 bg-surface/60 rounded">
-                          <kbd className="px-2 py-0.5 bg-surface-raised rounded text-xs font-mono">{s.keys}</kbd>
-                          <span className="text-sm text-ink-muted">{s.action}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'faq' && (
-            <div>
-              <h3 className="text-xl font-bold text-ink mb-4">Frequently Asked Questions</h3>
-              <div className="space-y-4">
-                {faqs.map((faq, i) => (
-                  <details key={i} className="group bg-surface/60 rounded-lg border border-line">
-                    <summary className="p-4 cursor-pointer list-none flex items-center justify-between">
-                      <span className="font-medium text-ink">{faq.q}</span>
-                      <ChevronDown className="w-5 h-5 text-ink-faint group-open:rotate-180 transition-transform" />
-                    </summary>
-                    <div className="px-4 pb-4 text-ink-muted">
-                      {faq.a}
-                    </div>
-                  </details>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="pt-4 border-t border-line">
-            <div className="flex flex-wrap gap-2">
-              <a href="https://github.com/shivang-jindal/Chronos" target="_blank" className="btn btn-ghost flex items-center gap-2 text-brand-300">
-                <Github className="w-4 h-4" />
-                GitHub Repository
-              </a>
-              <a href="https://github.com/shivang-jindal/Chronos/issues" target="_blank" className="btn btn-ghost flex items-center gap-2 text-brand-300">
-                <AlertCircle className="w-4 h-4" />
-                Report Issue
-              </a>
-              <a href="https://github.com/shivang-jindal/Chronos/discussions" target="_blank" className="btn btn-ghost flex items-center gap-2 text-brand-300">
-                <MessageSquare className="w-4 h-4" />
-                Discussions
-              </a>
-              <a href="https://discord.gg/chronos-earth" target="_blank" className="btn btn-ghost flex items-center gap-2 text-brand-300">
-                <MessageSquare className="w-4 h-4" />
-                Discord
-              </a>
-            </div>
+        {activeTab === 'data-and-limits' && (
+          <div className="space-y-3 text-sm leading-relaxed text-ink-muted">
+            <p>
+              <span className="font-semibold text-ink">Real data:</span> Scene Search reads live STAC metadata from
+              Microsoft Planetary Computer. Asset downloads may need a signed URL and can be throttled.
+            </p>
+            <p>
+              <span className="font-semibold text-ink">Illustrative models:</span> change briefs, change polygons,
+              forecasts and scenarios are deterministic outputs of your parameters. They are reproducible scenarios,
+              not measurements, and must not be used for operational decisions.
+            </p>
+            <p>
+              <span className="font-semibold text-ink">Natural events:</span> briefs cross-check open natural events
+              in the same area. That feed is context, not a detection source.
+            </p>
+            <p>
+              <span className="font-semibold text-ink">Exports:</span> every brief export carries its modeling basis.
+              CSV, JSON, GeoJSON and the printable brief are generated by the local server; nothing is sent to a third
+              party.
+            </p>
           </div>
+        )}
+
+        {activeTab === 'faq' && (
+          <div className="space-y-2">
+            {FAQS.map((faq) => (
+              <details key={faq.q} className="group rounded-lg border border-line bg-surface-sunken">
+                <summary className="flex cursor-pointer list-none items-center justify-between p-3 text-sm font-medium text-ink">
+                  {faq.q}
+                  <ChevronDown className="h-4 w-4 text-ink-faint transition-transform group-open:rotate-180" aria-hidden="true" />
+                </summary>
+                <p className="px-3 pb-3 text-sm leading-relaxed text-ink-muted">{faq.a}</p>
+              </details>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2 border-t border-line pt-3">
+          <a
+            href="https://github.com/shivang-jindal/Chronos"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-ghost text-brand-300"
+          >
+            <Globe className="h-4 w-4" aria-hidden="true" />
+            GitHub repository
+          </a>
+          <a
+            href="https://github.com/shivang-jindal/Chronos/issues"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-ghost text-brand-300"
+          >
+            <AlertCircle className="h-4 w-4" aria-hidden="true" />
+            Report an issue
+          </a>
+          <a
+            href="https://github.com/shivang-jindal/Chronos/discussions"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-ghost text-brand-300"
+          >
+            <MessageSquare className="h-4 w-4" aria-hidden="true" />
+            Discussions
+          </a>
+          <span className="btn btn-ghost pointer-events-none text-ink-faint">
+            <Share2 className="h-4 w-4" aria-hidden="true" />
+            Chronos v1.0.0
+          </span>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

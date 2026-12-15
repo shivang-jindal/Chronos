@@ -1,271 +1,254 @@
 import { useState } from 'react';
-import { X, Bell, Globe, Layers, Settings, Download, Trash2, Copy, Eye, EyeOff, Mic, Volume2, VolumeX, Sparkles, MessageSquare, Layers as LayersIcon, Globe as GlobeIcon, Zap, Brain, History, HelpCircle, Camera, Video, Image, FileText, Map, Share2, Download as DownloadIcon, Copy as CopyIcon, Trash2 as Trash2Icon } from 'lucide-react';
+import { Settings } from 'lucide-react';
+import {
+  DATA_LAYERS,
+  TEMPORAL_LAYERS,
+  TEMPORAL_RESOLUTIONS,
+  VISUALIZATION_STYLES,
+  VISUALIZATION_STYLE_METADATA
+} from '@chronos/shared';
 import { useChronosStore } from '../store/chronosStore';
-import { VISUALIZATION_STYLES, TEMPORAL_RESOLUTIONS, EXPORT_FORMATS, TEMPORAL_LAYERS, DATA_LAYERS, CHANGE_TYPES, VISUALIZATION_STYLE_METADATA, CHANGE_TYPE_METADATA, CHANGE_DETECTION_ALGORITHMS, FORECASTING_MODELS, SCENARIO_FORCINGS, POLICY_LEVERS, SCENARIO_TYPES, VISUALIZATION_STYLES as VS, CHANGE_TYPES as CT, EXPORT_FORMATS as EF } from '@chronos/shared';
+import { Modal } from './Modal';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+type Tab = 'general' | 'layers' | 'advanced';
+
+const MOTION_KEY = 'chronos-reduce-motion';
+
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
-  if (!isOpen) return null;
+  const {
+    visualizationStyle,
+    temporal,
+    timeRange,
+    layers,
+    setVisualizationStyle,
+    setResolution,
+    setTimeRange,
+    toggleLayer,
+    reset
+  } = useChronosStore();
+  const [activeTab, setActiveTab] = useState<Tab>('general');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(
+    () => typeof document !== 'undefined' && document.documentElement.dataset.reduceMotion === 'true'
+  );
 
-  const [activeTab, setActiveTab] = useState<'general' | 'display' | 'layers' | 'notifications' | 'advanced'>('general');
-  const { visualizationStyle, temporal, layers, setVisualizationStyle, setResolution, setTimeRange, setPlaying, setSpeed, setDirection, toggleLayer, setLayerOpacity, setLayerStyle } = useChronosStore();
+  const tabs: Array<{ id: Tab; label: string }> = [
+    { id: 'general', label: 'General' },
+    { id: 'layers', label: 'Layers' },
+    { id: 'advanced', label: 'Advanced' }
+  ];
 
-  const tabs = [
-    { id: 'general', label: 'General', icon: Settings },
-    { id: 'display', label: 'Display', icon: Globe },
-    { id: 'layers', label: 'Layers', icon: Layers },
-    { id: 'notifications', label: 'Notifications', icon: Bell },
-    { id: 'advanced', label: 'Advanced', icon: Settings }
-  ] as const;
+  const toggleReduceMotion = (enabled: boolean) => {
+    setReduceMotion(enabled);
+    document.documentElement.dataset.reduceMotion = String(enabled);
+    window.localStorage.setItem(MOTION_KEY, String(enabled));
+  };
+
+  const handleReset = () => {
+    reset();
+    toggleReduceMotion(false);
+    setConfirmReset(false);
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm">
-      <div className="bg-surface rounded-xl shadow-[var(--shadow-pop)] max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b border-line">
-          <h2 className="text-lg font-semibold text-ink">Settings</h2>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-white/5">
-            <X className="w-5 h-5" />
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title="Settings"
+      description="Preferences are stored in this browser."
+      size="lg"
+      icon={<Settings className="h-5 w-5" aria-hidden="true" />}
+    >
+      <div className="flex gap-1 border-b border-line" role="tablist" aria-label="Settings sections">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            aria-controls={`settings-panel-${tab.id}`}
+            id={`settings-tab-${tab.id}`}
+            onClick={() => setActiveTab(tab.id)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+              activeTab === tab.id
+                ? 'border-brand-400 text-brand-200'
+                : 'border-transparent text-ink-faint hover:text-ink'
+            }`}
+          >
+            {tab.label}
           </button>
-        </div>
-
-        <div className="flex border-b border-line">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 ${
-                activeTab === tab.id
-                  ? 'border-brand-500 text-brand-300'
-                  : 'text-ink-faint hover:text-ink'
-              }`}
-            >
-              <tab.icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-4 space-y-6">
-          {activeTab === 'general' && (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-semibold text-ink mb-4">General Settings</h3>
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-ink-muted mb-2">Default View</label>
-                    <select
-                      value="globe"
-                      className="input"
-                    >
-                      <option value="globe">3D Globe</option>
-                      <option value="map">2D Map</option>
-                      <option value="split">Split View</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-ink-muted mb-2">Default Temporal Resolution</label>
-                    <select
-                      value={temporal.resolution}
-                      onChange={(e) => { /* setResolution(e.target.value as any); */ }}
-                      className="input"
-                    >
-                      {TEMPORAL_RESOLUTIONS.map((r) => (
-                        <option key={r} value={r}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-ink-muted mb-2">Default Visualization Style</label>
-                    <select
-                      value={visualizationStyle}
-                      onChange={(e) => setVisualizationStyle(e.target.value as any)}
-                      className="input"
-                    >
-                      {VISUALIZATION_STYLES.map((s) => (
-                        <option key={s} value={s}>{VISUALIZATION_STYLE_METADATA[s as keyof typeof VISUALIZATION_STYLE_METADATA]?.label || s}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'display' && (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-semibold text-ink mb-4">Display Settings</h3>
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-ink-muted mb-2">Visualization Style</label>
-                    <select
-                      value={visualizationStyle}
-                      onChange={(e) => setVisualizationStyle(e.target.value as any)}
-                      className="input"
-                    >
-                      {VISUALIZATION_STYLES.map((s) => (
-                        <option key={s} value={s}>{VISUALIZATION_STYLE_METADATA[s as keyof typeof VISUALIZATION_STYLE_METADATA]?.label || s}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-ink-muted mb-2">Default Time Range</label>
-                    <div className="grid grid-cols-2 gap-4">
-                      <input type="number" placeholder="Start Year" className="input" />
-                      <input type="number" placeholder="End Year" className="input" />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500" />
-                      <span className="text-sm text-ink-muted">Show Atmosphere</span>
-                    </label>
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500" />
-                      <span className="text-sm text-ink-muted">Show Clouds</span>
-                    </label>
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500" />
-                      <span className="text-sm text-ink-muted">Show Sun Lighting</span>
-                    </label>
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500" />
-                      <span className="text-sm text-ink-muted">Show Fog</span>
-                    </label>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'layers' && (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-semibold text-ink mb-4">Layer Management</h3>
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-ink-muted mb-2">Data Layers</label>
-                    <div className="space-y-2">
-                      {DATA_LAYERS.map((layer) => (
-                        <label key={layer} className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={layers[layer]?.visible ?? false}
-                            onChange={() => toggleLayer(layer)}
-                            className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500"
-                          />
-                          <span className="text-sm text-ink-muted capitalize">{layer.replace(/_/g, ' ')}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-ink-muted mb-2">Temporal Layers</label>
-                    <div className="space-y-2">
-                      {TEMPORAL_LAYERS.map((layer) => (
-                        <label key={layer} className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={layers[layer]?.visible ?? false}
-                            onChange={() => toggleLayer(layer)}
-                            className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500"
-                          />
-                          <span className="text-sm text-ink-muted capitalize">{layer.replace(/_/g, ' ')}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'notifications' && (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-semibold text-ink mb-4">Notification Settings</h3>
-                <div className="space-y-4">
-                  <div>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" defaultChecked className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500" />
-                      <span className="text-sm text-ink-muted">Email Notifications</span>
-                    </label>
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500" />
-                      <span className="text-sm text-ink-muted">Push Notifications</span>
-                    </label>
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500" />
-                      <span className="text-sm text-ink-muted">Change Alerts</span>
-                    </label>
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" className="w-4 h-4 rounded border-line text-brand-300 focus:ring-brand-500" />
-                      <span className="text-sm text-ink-muted">Forecast Updates</span>
-                    </label>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'advanced' && (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-semibold text-ink mb-4">Advanced Settings</h3>
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-ink-muted mb-2">Change Detection Algorithm</label>
-                    <select
-                      className="input"
-                    >
-                      {CHANGE_DETECTION_ALGORITHMS.map((a) => (
-                        <option key={a} value={a}>{a.toUpperCase()}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-ink-muted mb-2">Forecasting Model</label>
-                    <select
-                      className="input"
-                    >
-                      {FORECASTING_MODELS.map((m) => (
-                        <option key={m} value={m}>{m.charAt(0).toUpperCase() + m.slice(1)}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-ink-muted mb-2">Scenario Forcing</label>
-                    <select
-                      className="input"
-                    >
-                      {SCENARIO_FORCINGS.map((f) => (
-                        <option key={f} value={f}>{f.toUpperCase()}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-        </div>
+        ))}
       </div>
-    </div>
+
+      <div
+        id={`settings-panel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`settings-tab-${activeTab}`}
+        className="mt-4 space-y-5"
+      >
+        {activeTab === 'general' && (
+          <>
+            <div>
+              <label htmlFor="settings-style" className="label">
+                Default visualization style
+              </label>
+              <select
+                id="settings-style"
+                value={visualizationStyle}
+                onChange={(event) => setVisualizationStyle(event.target.value)}
+                className="input"
+              >
+                {VISUALIZATION_STYLES.map((style) => (
+                  <option key={style} value={style}>
+                    {VISUALIZATION_STYLE_METADATA[style as keyof typeof VISUALIZATION_STYLE_METADATA]?.label || style}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="settings-resolution" className="label">
+                Timeline resolution
+              </label>
+              <select
+                id="settings-resolution"
+                value={temporal.resolution}
+                onChange={(event) => setResolution(event.target.value as typeof temporal.resolution)}
+                className="input"
+              >
+                {TEMPORAL_RESOLUTIONS.map((resolution) => (
+                  <option key={resolution} value={resolution}>
+                    {resolution.charAt(0).toUpperCase() + resolution.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <fieldset>
+              <legend className="label">Timeline range</legend>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="settings-start" className="sr-only">
+                    Start year
+                  </label>
+                  <input
+                    id="settings-start"
+                    type="number"
+                    min={1984}
+                    max={2050}
+                    value={timeRange.start}
+                    onChange={(event) =>
+                      setTimeRange({ start: Number(event.target.value), end: Math.max(Number(event.target.value), timeRange.end) })
+                    }
+                    className="input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="settings-end" className="sr-only">
+                    End year
+                  </label>
+                  <input
+                    id="settings-end"
+                    type="number"
+                    min={1984}
+                    max={2050}
+                    value={timeRange.end}
+                    onChange={(event) =>
+                      setTimeRange({ start: Math.min(timeRange.start, Number(event.target.value)), end: Number(event.target.value) })
+                    }
+                    className="input"
+                  />
+                </div>
+              </div>
+              <p className="mt-1.5 text-xs text-ink-faint">
+                {timeRange.start}–{timeRange.end} · current year {temporal.currentYear}
+              </p>
+            </fieldset>
+
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="checkbox"
+                checked={reduceMotion}
+                onChange={(event) => toggleReduceMotion(event.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-line"
+              />
+              <span>
+                <span className="block text-sm text-ink">Reduce motion</span>
+                <span className="block text-xs text-ink-faint">Turns off transitions and animation effects.</span>
+              </span>
+            </label>
+          </>
+        )}
+
+        {activeTab === 'layers' && (
+          <>
+            <fieldset>
+              <legend className="label">Data layers</legend>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {DATA_LAYERS.map((layer) => (
+                  <label key={layer} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-ink-muted hover:bg-white/5">
+                    <input
+                      type="checkbox"
+                      checked={layers[layer]?.visible ?? false}
+                      onChange={() => toggleLayer(layer)}
+                      className="h-4 w-4 rounded border-line"
+                    />
+                    <span className="capitalize">{layer.replace(/_/g, ' ')}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend className="label">Temporal layers</legend>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {TEMPORAL_LAYERS.map((layer) => (
+                  <label key={layer} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-ink-muted hover:bg-white/5">
+                    <input
+                      type="checkbox"
+                      checked={layers[layer]?.visible ?? false}
+                      onChange={() => toggleLayer(layer)}
+                      className="h-4 w-4 rounded border-line"
+                    />
+                    <span className="capitalize">{layer.replace(/_/g, ' ')}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </>
+        )}
+
+        {activeTab === 'advanced' && (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-line bg-surface-sunken p-3 text-xs leading-relaxed text-ink-muted">
+              Chronos v1.0.0 · preferences live in <code className="font-mono text-ink">localStorage</code> under{' '}
+              <code className="font-mono text-ink">chronos-store</code>. Clearing site data restores the defaults.
+            </div>
+
+            {confirmReset ? (
+              <div className="alert alert-warning flex-wrap items-center justify-between" role="alert">
+                <span>Reset every saved preference (layers, timeline, style)?</span>
+                <span className="flex gap-2">
+                  <button type="button" className="btn btn-ghost" onClick={() => setConfirmReset(false)}>
+                    Cancel
+                  </button>
+                  <button type="button" className="btn btn-danger" onClick={handleReset}>
+                    Reset preferences
+                  </button>
+                </span>
+              </div>
+            ) : (
+              <button type="button" className="btn btn-danger" onClick={() => setConfirmReset(true)}>
+                Reset all preferences
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 }

@@ -128,8 +128,8 @@ export function AIChatPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () 
       {/* Header */}
       <div className="flex items-center justify-between p-4 border-b border-line">
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-brand-400 to-brand-600 flex items-center justify-center">
-            <Sparkles className="w-5 h-5 text-[#04121d]" />
+          <div className="w-8 h-8 rounded-lg border border-brand-400/30 bg-brand-500/10 flex items-center justify-center">
+            <Sparkles className="w-5 h-5 text-on-brand" />
           </div>
           <span className="font-semibold text-ink">Chronos AI</span>
         </div>
@@ -139,7 +139,7 @@ export function AIChatPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () 
             className={`p-2 rounded-lg transition-colors ${voiceActive ? 'bg-brand-500/10 text-brand-200' : 'text-ink-faint hover:bg-white/5'}`}
             aria-label={voiceActive ? 'Deactivate voice' : 'Activate voice'}
           >
-            {voiceListening ? <Mic className="w-5 h-5 animate-pulse text-red-500" /> : <MicIcon className="w-5 h-5" />}
+            {voiceListening ? <Mic className="w-5 h-5 animate-pulse text-danger" /> : <MicIcon className="w-5 h-5" />}
           </button>
           <button
             onClick={onClose}
@@ -182,7 +182,7 @@ export function AIChatPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () 
             <div className={`flex flex-col max-w-[80%] ${message.role === 'user' ? 'items-end' : 'items-start'}`}>
               <div className={`flex items-end gap-2 ${message.role === 'user' ? 'flex-row-reverse' : ''}`}>
                 <div className={`relative max-w-[80%] ${message.role === 'user' ? 'text-right' : ''}`}>
-                  <div className={`px-4 py-2 rounded-2xl ${message.role === 'user' ? 'bg-brand-500 text-[#04121d] rounded-tr-none' : 'bg-surface-raised rounded-tr-none'}`}>
+                  <div className={`px-4 py-2 rounded-2xl ${message.role === 'user' ? 'bg-brand-500 text-on-brand rounded-tr-none' : 'bg-surface-raised rounded-tr-none'}`}>
                     <p className="text-sm whitespace-pre-wrap">{message.content}</p>
                   </div>
                   <div className="flex items-center gap-1 mt-1 opacity-60">
@@ -249,7 +249,7 @@ export function AIChatPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () 
               aria-label={voiceActive ? 'Stop voice input' : 'Start voice input'}
               disabled={sending}
             >
-              {voiceListening ? <Mic className="w-5 h-5 animate-pulse text-red-500" /> : <MicIcon className="w-5 h-5" />}
+              {voiceListening ? <Mic className="w-5 h-5 animate-pulse text-danger" /> : <MicIcon className="w-5 h-5" />}
             </button>
             <button
               onClick={handleSend}

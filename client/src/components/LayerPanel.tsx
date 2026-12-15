@@ -1,233 +1,205 @@
-import { useState } from 'react';
-import { X, ChevronDown, ChevronUp, Eye, EyeOff, SlidersHorizontal, Trash2, Download, Edit, Copy, Globe, Layers, History, Zap, Brain, Search, Upload, Settings, Eye as EyeIcon, EyeOff as EyeOffIcon, Globe as GlobeIcon, Layers as LayersIcon, History as HistoryIcon, Zap as ZapIcon, Brain as BrainIcon, Search as SearchIcon, Settings as SettingsIcon, Download as DownloadIcon, Edit as EditIcon, Copy as CopyIcon, Trash2 as Trash2Icon } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Globe, History, Layers, Search, X } from 'lucide-react';
+import {
+  CHANGE_TYPE_METADATA,
+  CHANGE_TYPES,
+  DATA_LAYERS,
+  TEMPORAL_LAYERS,
+  VISUALIZATION_STYLES,
+  VISUALIZATION_STYLE_METADATA
+} from '@chronos/shared';
 import { useChronosStore } from '../store/chronosStore';
-import { DATA_LAYERS, TEMPORAL_LAYERS, VISUALIZATION_STYLES, VISUALIZATION_STYLE_METADATA, CHANGE_TYPES, CHANGE_TYPE_METADATA, TEMPORAL_LAYERS as TL, DATA_LAYERS as DL, VISUALIZATION_STYLES as VS } from '@chronos/shared';
 
 interface LayerPanelProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+const LAYER_CATEGORIES: Record<string, readonly string[]> = {
+  'Temporal Layers': TEMPORAL_LAYERS,
+  'Data Layers': DATA_LAYERS,
+  'Change Detection': CHANGE_TYPES,
+  Visualization: VISUALIZATION_STYLES
+};
+
+function layerLabel(layerId: string): string {
+  const metadata = VISUALIZATION_STYLE_METADATA[layerId as keyof typeof VISUALIZATION_STYLE_METADATA];
+  if (metadata) return metadata.label;
+  const changeMeta = CHANGE_TYPE_METADATA[layerId as keyof typeof CHANGE_TYPE_METADATA];
+  if (changeMeta) return changeMeta.label;
+  return layerId.replace(/_/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
+function LayerIcon({ layerId }: { layerId: string }) {
+  if ((TEMPORAL_LAYERS as readonly string[]).includes(layerId)) return <History className="h-4 w-4" aria-hidden="true" />;
+  if ((DATA_LAYERS as readonly string[]).includes(layerId)) return <Layers className="h-4 w-4" aria-hidden="true" />;
+  if ((CHANGE_TYPES as readonly string[]).includes(layerId))
+    return <History className="h-4 w-4" aria-hidden="true" />;
+  return <Globe className="h-4 w-4" aria-hidden="true" />;
+}
+
 export function LayerPanel({ isOpen, onClose }: LayerPanelProps) {
-  const { layers, toggleLayer, setLayerOpacity, setLayerStyle, setVisualizationStyle, visualizationStyle } = useChronosStore();
+  const { layers, toggleLayer, setLayerOpacity, setLayerStyle } = useChronosStore();
+  const [query, setQuery] = useState('');
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({
     'Temporal Layers': true,
     'Data Layers': true,
     'Change Detection': false,
-    'Visualization': true
+    Visualization: true
   });
 
-  const toggleCategory = (category: string) => {
-    setExpandedCategories(prev => ({ ...prev, [category]: !prev[category] }));
-  };
-
-  const layerCategories = {
-    'Temporal Layers': TEMPORAL_LAYERS,
-    'Data Layers': DATA_LAYERS,
-    'Change Detection': CHANGE_TYPES,
-    'Visualization': VISUALIZATION_STYLES
-  };
-
-  const getLayerConfig = (layerId: string) => {
-    const config = {
-      visible: true,
-      opacity: 1,
-      style: 'natural',
-      timeEnabled: true
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
     };
-    // Get actual layer config from store
-    const layerConfig = useChronosStore.getState().layers[layerId];
-    return { ...config, ...layerConfig };
-  };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose]);
 
-  const handleToggleLayer = (layerId: string) => {
-    const layer = useChronosStore.getState().layers[layerId];
-    const newVisible = !layer?.visible;
-    useChronosStore.getState().toggleLayer(layerId, !layer?.visible);
-  };
+  const filtered = useMemo(() => {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) return LAYER_CATEGORIES;
+    return Object.fromEntries(
+      Object.entries(LAYER_CATEGORIES)
+        .map(([category, ids]) => [category, ids.filter((id) => layerLabel(id).toLowerCase().includes(normalized))])
+        .filter(([, ids]) => (ids as string[]).length > 0)
+    ) as Record<string, readonly string[]>;
+  }, [query]);
 
-  const handleOpacityChange = (layerId: string, value: number) => {
-    useChronosStore.getState().setLayerOpacity(layerId, value);
-  };
-
-  const handleStyleChange = (layerId: string, style: string) => {
-    useChronosStore.getState().setLayerStyle(layerId, style);
-  };
-
-  const handleVisualizationStyleChange = (style: string) => {
-    useChronosStore.getState().setVisualizationStyle(style);
-  };
-
-  const getLayerIcon = (layerId: string) => {
-    if (TL.includes(layerId as any)) return <History className="w-4 h-4" />;
-    if (DL.includes(layerId as any)) return <LayersIcon className="w-4 h-4" />;
-    if (CHANGE_TYPES.includes(layerId as any)) return <History className="w-4 h-4" />;
-    return <GlobeIcon className="w-4 h-4" />;
-  };
-
-  const getLayerLabel = (layerId: string) => {
-    const metadata = VISUALIZATION_STYLE_METADATA[layerId as keyof typeof VISUALIZATION_STYLE_METADATA];
-    if (metadata) return metadata.label;
-    
-    const changeMeta = CHANGE_TYPE_METADATA[layerId as keyof typeof CHANGE_TYPE_METADATA];
-    if (changeMeta) return changeMeta.label;
-    
-    return layerId.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-  };
+  const visibleCount = Object.values(layers).filter((layer) => layer.visible).length;
 
   return (
-    <div className={`fixed right-0 top-16 bottom-0 w-80 bg-surface border-l border-line z-40 flex flex-col transition-transform duration-300 ${isOpen ? 'translate-x-0' : 'translate-x-full'}`}>
-      {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-line">
-        <h2 className="text-lg font-semibold text-ink">Layers</h2>
+    <div
+      role="dialog"
+      aria-label="Layers panel"
+      className={`fixed bottom-0 right-0 top-14 z-40 flex w-80 max-w-[90vw] flex-col border-l border-line bg-surface transition-transform duration-300 ${
+        isOpen ? 'translate-x-0' : 'translate-x-full'
+      }`}
+    >
+      <div className="flex items-center justify-between border-b border-line p-3">
+        <div>
+          <h2 className="text-sm font-semibold text-ink">Layers</h2>
+          <p className="text-2xs text-ink-faint">{visibleCount} visible</p>
+        </div>
         <button
+          type="button"
           onClick={onClose}
-          className="p-2 rounded-lg hover:bg-white/5"
+          className="rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-white/5 hover:text-ink"
           aria-label="Close layers panel"
         >
-          <X className="w-5 h-5" />
+          <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
 
-      {/* Search */}
-      <div className="p-4 border-b border-line">
+      <div className="border-b border-line p-3">
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-faint" />
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint"
+            aria-hidden="true"
+          />
           <input
-            type="text"
-            placeholder="Search layers..."
-            className="input pl-10 pr-4"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search layers…"
+            className="input pl-9"
+            aria-label="Search layers"
           />
         </div>
       </div>
 
-      {/* Categories */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {Object.entries(layerCategories).map(([category, layerIds]) => (
-          <div key={category} className="space-y-2">
-            <button
-              onClick={() => toggleCategory(category)}
-              className="w-full flex items-center justify-between px-2 py-1 text-sm font-medium text-ink-muted hover:text-ink"
-            >
-              <span className="flex items-center gap-2">
-                {category === 'Temporal Layers' && <History className="w-4 h-4" />}
-                {category === 'Data Layers' && <LayersIcon className="w-4 h-4" />}
-                {category === 'Change Detection' && <HistoryIcon className="w-4 h-4" />}
-                {category === 'Visualization' && <GlobeIcon className="w-4 h-4" />}
-                <span>{category}</span>
-                <span className="text-xs text-ink-faint bg-surface-raised px-2 py-0.5 rounded-full">
-                  {layerIds.length}
+      <div className="flex-1 space-y-3 overflow-y-auto p-3">
+        {Object.keys(filtered).length === 0 ? (
+          <p className="rounded-lg border border-line bg-surface-sunken px-3 py-4 text-center text-xs text-ink-muted">
+            No layers match “{query}”.
+          </p>
+        ) : (
+          Object.entries(filtered).map(([category, layerIds]) => (
+            <div key={category} className="space-y-1">
+              <button
+                type="button"
+                onClick={() => setExpandedCategories((prev) => ({ ...prev, [category]: !prev[category] }))}
+                className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs font-semibold text-ink-muted transition-colors hover:bg-white/5 hover:text-ink"
+                aria-expanded={expandedCategories[category] ?? true}
+              >
+                <span className="flex items-center gap-2">
+                  <span>{category}</span>
+                  <span className="rounded-full border border-line bg-surface-raised px-1.5 py-0.5 text-2xs font-medium text-ink-faint">
+                    {layerIds.length}
+                  </span>
                 </span>
-              </span>
-              {expandedCategories[category] ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </button>
+                {expandedCategories[category] ?? true ? (
+                  <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
 
-            {expandedCategories[category] && (
-              <div className="mt-2 space-y-1 pl-4 border-l border-line">
-                {layerIds.map((layerId) => {
-                  const config = getLayerConfig(layerId);
-                  const label = getLayerLabel(layerId);
-                  const iconElement = getLayerIcon(layerId);
-
-                  return (
-                    <div key={layerId} className="flex items-center gap-2 p-2 rounded-lg hover:bg-white/5 transition-colors">
-                      <button
-                        onClick={() => handleToggleLayer(layerId)}
-                        className={`p-1.5 rounded transition-colors ${config.visible ? 'bg-brand-500/15 text-brand-200' : 'text-ink-faint hover:bg-white/5'}`}
-                        aria-label={config.visible ? `Hide ${label}` : `Show ${label}`}
-                        aria-pressed={config.visible}
-                      >
-                        {iconElement}
-                      </button>
-
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-medium text-ink truncate">{label}</span>
-                          <span className="text-xs text-ink-faint capitalize">{config.style}</span>
+              {(expandedCategories[category] ?? true) && (
+                <ul className="space-y-1 border-l border-line pl-2">
+                  {layerIds.map((layerId) => {
+                    const config = layers[layerId] ?? {
+                      visible: false,
+                      opacity: 1,
+                      style: 'natural',
+                      timeEnabled: true
+                    };
+                    const label = layerLabel(layerId);
+                    return (
+                      <li key={layerId} className="rounded-lg p-2 transition-colors hover:bg-white/5">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleLayer(layerId)}
+                            className={`rounded p-1.5 transition-colors ${
+                              config.visible
+                                ? 'bg-brand-500/15 text-brand-200'
+                                : 'text-ink-faint hover:bg-white/5 hover:text-ink-muted'
+                            }`}
+                            aria-label={config.visible ? `Hide ${label}` : `Show ${label}`}
+                            aria-pressed={config.visible}
+                          >
+                            <LayerIcon layerId={layerId} />
+                          </button>
+                          <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{label}</span>
+                          <span className="text-2xs capitalize text-ink-faint">{config.style}</span>
                         </div>
-                        <div className="flex items-center gap-2 mt-1">
+                        <div className="mt-1.5 flex items-center gap-2 pl-1">
                           <input
                             type="range"
                             min={0}
                             max={100}
                             value={Math.round(config.opacity * 100)}
-                            onChange={(e) => handleOpacityChange(layerId, parseInt(e.target.value) / 100)}
-                            className="flex-1 h-1.5 bg-surface-raised rounded-full appearance-none accent-brand-600"
+                            onChange={(event) => setLayerOpacity(layerId, Number.parseInt(event.target.value, 10) / 100)}
+                            className="h-1.5 flex-1 rounded-full accent-brand-400"
                             aria-label={`${label} opacity`}
                           />
-                          <span className="text-xs text-ink-faint w-10 text-right">
+                          <span className="w-8 text-right text-2xs tabular-nums text-ink-faint">
                             {Math.round(config.opacity * 100)}%
                           </span>
                         </div>
-                      </div>
-
-                      <div className="flex items-center gap-1 mt-1">
                         <select
                           value={config.style}
-                          onChange={(e) => handleStyleChange(layerId, e.target.value)}
-                          className="input flex-1 px-2 py-1 text-xs"
-                          aria-label={`${label} visualization style`}
+                          onChange={(event) => setLayerStyle(layerId, event.target.value)}
+                          className="input mt-1.5 px-2 py-1 text-2xs"
+                          aria-label={`${label} style`}
                         >
                           {VISUALIZATION_STYLES.map((style) => (
                             <option key={style} value={style}>
-                              {VISUALIZATION_STYLE_METADATA[style as keyof typeof VISUALIZATION_STYLE_METADATA]?.label || style}
+                              {VISUALIZATION_STYLE_METADATA[style as keyof typeof VISUALIZATION_STYLE_METADATA]?.label ||
+                                style}
                             </option>
                           ))}
                         </select>
-                        <button
-                          onClick={() => { /* open layer settings */ }}
-                          className="p-1.5 rounded hover:bg-white/10 transition-colors"
-                          aria-label={`${label} settings`}
-                        >
-                          <SlidersHorizontal className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => { /* duplicate layer */ }}
-                          className="p-1.5 rounded hover:bg-white/10 transition-colors"
-                          aria-label={`Duplicate ${label}`}
-                        >
-                          <Copy className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => { /* remove layer */ }}
-                          className="p-1.5 rounded hover:bg-white/10 transition-colors text-red-500"
-                          aria-label={`Remove ${label}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-
-      {/* Footer Actions */}
-      <div className="p-4 border-t border-line space-y-2">
-        <button
-          onClick={() => { /* add new layer */ }}
-          className="btn btn-ghost w-full flex items-center justify-center gap-2 text-brand-300"
-        >
-          <Layers className="w-4 h-4" />
-          <span>Add Layer</span>
-        </button>
-        <button
-          onClick={() => { /* save layer preset */ }}
-          className="w-full flex items-center justify-center gap-2 btn btn-ghost"
-        >
-          <Download className="w-4 h-4" />
-          <span>Save Preset</span>
-        </button>
-        <button
-          onClick={() => { /* load layer preset */ }}
-          className="w-full flex items-center justify-center gap-2 btn btn-ghost"
-        >
-          <Upload className="w-4 h-4" />
-          <span>Load Preset</span>
-        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          ))
+        )}
       </div>
     </div>
   );

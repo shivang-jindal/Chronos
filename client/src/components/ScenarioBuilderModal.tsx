@@ -1,112 +1,133 @@
 import { useState } from 'react';
-import { X, Zap } from 'lucide-react';
+import { Zap } from 'lucide-react';
+import { POLICY_LEVERS, SCENARIO_FORCINGS, SCENARIO_TYPES } from '@chronos/shared';
+import { Modal } from './Modal';
 import { useToast } from './Toast';
-import { SCENARIO_TYPES, SCENARIO_FORCINGS, POLICY_LEVERS } from '@chronos/shared';
 
 export function ScenarioBuilderModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const [name, setName] = useState('Carbon transition 2030');
   const [scenarioType, setScenarioType] = useState<string>(SCENARIO_TYPES[0]);
   const [forcing, setForcing] = useState<string>(SCENARIO_FORCINGS[0]);
   const [levers, setLevers] = useState<string[]>(['carbon_price']);
+  const [touched, setTouched] = useState(false);
   const { addToast } = useToast();
 
-  if (!isOpen) return null;
+  const nameError = touched && !name.trim() ? 'Give the scenario a name.' : null;
 
   const toggleLever = (lever: string) => {
-    setLevers((prev) => (prev.includes(lever) ? prev.filter((l) => l !== lever) : [...prev, lever]));
+    setLevers((prev) => (prev.includes(lever) ? prev.filter((item) => item !== lever) : [...prev, lever]));
   };
 
   const handleCreate = () => {
-    addToast({ type: 'success', title: 'Scenario Created', message: `"${name}" is ready to run` });
+    setTouched(true);
+    if (!name.trim()) return;
+    addToast({ type: 'success', title: 'Scenario created', message: `“${name.trim()}” is ready to run.` });
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm">
-      <div className="bg-surface rounded-xl shadow-[var(--shadow-pop)] max-w-lg w-full mx-4 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between p-4 border-b border-line">
-          <div className="flex items-center gap-2">
-            <Zap className="w-5 h-5 text-brand-300" />
-            <h2 className="text-lg font-semibold text-ink">Scenario Builder</h2>
-          </div>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-white/5" aria-label="Close">
-            <X className="w-5 h-5" />
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title="Scenario builder"
+      description="Combine a scenario type, a climate forcing and policy levers."
+      size="md"
+      icon={<Zap className="h-5 w-5" aria-hidden="true" />}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="btn btn-ghost">
+            Cancel
           </button>
+          <button type="button" onClick={handleCreate} className="btn btn-primary">
+            Create scenario
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div>
+          <label htmlFor="scenario-name" className="label">
+            Scenario name
+          </label>
+          <input
+            id="scenario-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            onBlur={() => setTouched(true)}
+            className="input"
+            aria-invalid={Boolean(nameError)}
+            aria-describedby={nameError ? 'scenario-name-error' : undefined}
+            placeholder="e.g. Carbon transition 2030"
+          />
+          {nameError && (
+            <p id="scenario-name-error" className="field-error" role="alert">
+              {nameError}
+            </p>
+          )}
         </div>
 
-        <div className="p-4 space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label htmlFor="scenario-name" className="block text-sm font-medium text-ink-muted mb-1">Scenario name</label>
-            <input
-              id="scenario-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="input"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="scenario-type" className="block text-sm font-medium text-ink-muted mb-1">Scenario type</label>
+            <label htmlFor="scenario-type" className="label">
+              Scenario type
+            </label>
             <select
               id="scenario-type"
               value={scenarioType}
-              onChange={(e) => setScenarioType(e.target.value)}
+              onChange={(event) => setScenarioType(event.target.value)}
               className="input"
             >
               {SCENARIO_TYPES.map((type) => (
-                <option key={type} value={type}>{type}</option>
+                <option key={type} value={type}>
+                  {type.replace(/_/g, ' ')}
+                </option>
               ))}
             </select>
           </div>
-
           <div>
-            <label htmlFor="scenario-forcing" className="block text-sm font-medium text-ink-muted mb-1">Climate forcing</label>
+            <label htmlFor="scenario-forcing" className="label">
+              Climate forcing
+            </label>
             <select
               id="scenario-forcing"
               value={forcing}
-              onChange={(e) => setForcing(e.target.value)}
+              onChange={(event) => setForcing(event.target.value)}
               className="input"
             >
-              {SCENARIO_FORCINGS.map((f) => (
-                <option key={f} value={f}>{f}</option>
+              {SCENARIO_FORCINGS.map((option) => (
+                <option key={option} value={option}>
+                  {option.toUpperCase()}
+                </option>
               ))}
             </select>
           </div>
-
-          <fieldset>
-            <legend className="block text-sm font-medium text-ink-muted mb-2">Policy levers</legend>
-            <div className="flex flex-wrap gap-2">
-              {POLICY_LEVERS.map((lever) => {
-                const active = levers.includes(lever);
-                return (
-                  <button
-                    key={lever}
-                    type="button"
-                    onClick={() => toggleLever(lever)}
-                    aria-pressed={active}
-                    className={`px-3 py-1.5 text-xs rounded-full border transition-colors ${
-                      active
-                        ? 'bg-brand-500 text-[#04121d] border-brand-500'
-                        : 'bg-surface-raised text-ink-muted border-line'
-                    }`}
-                  >
-                    {lever.replace(/_/g, ' ')}
-                  </button>
-                );
-              })}
-            </div>
-          </fieldset>
         </div>
 
-        <div className="flex justify-end gap-2 p-4 border-t border-line">
-          <button onClick={onClose} className="btn btn-ghost">
-            Cancel
-          </button>
-          <button onClick={handleCreate} className="btn btn-primary">
-            Create Scenario
-          </button>
-        </div>
+        <fieldset>
+          <legend className="label">Policy levers</legend>
+          <div className="flex flex-wrap gap-2">
+            {POLICY_LEVERS.map((lever) => {
+              const active = levers.includes(lever);
+              return (
+                <button
+                  key={lever}
+                  type="button"
+                  onClick={() => toggleLever(lever)}
+                  aria-pressed={active}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
+                    active
+                      ? 'border-brand-500 bg-brand-500 text-on-brand'
+                      : 'border-line bg-surface-raised text-ink-muted hover:border-brand-400/40 hover:text-ink'
+                  }`}
+                >
+                  {lever.replace(/_/g, ' ')}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-1.5 text-xs text-ink-faint">{levers.length} selected</p>
+        </fieldset>
       </div>
-    </div>
+    </Modal>
   );
 }

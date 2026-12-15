@@ -20,6 +20,14 @@ const queryClient = new QueryClient({
 const container = document.getElementById('root');
 if (!container) throw new Error('Root element #root was not found');
 
+try {
+  if (window.localStorage.getItem('chronos-reduce-motion') === 'true') {
+    document.documentElement.dataset.reduceMotion = 'true';
+  }
+} catch {
+  // Storage can be unavailable in privacy mode; the default motion setting still works.
+}
+
 createRoot(container).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>

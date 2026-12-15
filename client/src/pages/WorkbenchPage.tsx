@@ -32,6 +32,7 @@ import {
 } from '@chronos/shared';
 
 import { useToast } from '../components/Toast';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { briefUrl, downloadJson, exportUrl, runBriefUrl, runExportUrl, workspaceApi } from '../lib/workspace';
 
 const AREAS = {
@@ -75,7 +76,7 @@ function formatDelta(value: number, unit = ''): string {
 
 function deltaTone(value: number): string {
   if (value === 0) return 'text-ink-faint';
-  return value > 0 ? 'text-brand-200' : 'text-emerald-300';
+  return value > 0 ? 'text-brand-200' : 'text-success';
 }
 
 function formatDate(value: string | null): string {
@@ -86,9 +87,45 @@ function formatDate(value: string | null): string {
 }
 
 function modeTone(mode: string): string {
-  if (mode === 'live') return 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30';
-  if (mode === 'cache') return 'bg-amber-500/10 text-amber-300 border-amber-500/30';
-  return 'bg-sky-500/10 text-sky-300 border-sky-500/30';
+  if (mode === 'live') return 'bg-success/10 text-success border-success/30';
+  if (mode === 'cache') return 'bg-warning/10 text-warning border-warning/30';
+  return 'bg-info/10 text-info border-info/30';
+}
+
+function ExportAction({
+  href,
+  icon,
+  label,
+  download,
+  external,
+  disabledReason
+}: {
+  href: string | null;
+  icon: React.ReactNode;
+  label: string;
+  download?: boolean;
+  external?: boolean;
+  disabledReason: string;
+}) {
+  if (!href) {
+    return (
+      <button type="button" className="btn btn-ghost" disabled title={disabledReason}>
+        {icon}
+        {label}
+      </button>
+    );
+  }
+  return (
+    <a
+      className="btn btn-ghost"
+      href={href}
+      {...(download ? { download: true } : {})}
+      {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
+    >
+      {icon}
+      {label}
+    </a>
+  );
 }
 
 export function WorkbenchPage() {
@@ -119,6 +156,11 @@ export function WorkbenchPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [compareBaseId, setCompareBaseId] = useState<string | null>(null);
   const [compareTargetId, setCompareTargetId] = useState<string | null>(null);
+  const [attempted, setAttempted] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+
+  const nameError = attempted && !name.trim() ? 'Give the project a name.' : null;
+  const dateError = startDate && endDate && startDate > endDate ? 'The start date must be before the end date.' : null;
 
   // Fall back to the two newest runs whenever the stored selection is stale.
   const compareBase = runs.some((run) => run.id === compareBaseId) ? compareBaseId : runs[1]?.id ?? null;
@@ -198,9 +240,13 @@ export function WorkbenchPage() {
     onSuccess: async () => {
       await invalidate();
       setSearchParams({});
+      setDeleteOpen(false);
       addToast({ type: 'success', title: 'Project deleted' });
     },
-    onError: (error) => addToast({ type: 'error', title: 'Could not delete project', message: error.message })
+    onError: (error) => {
+      setDeleteOpen(false);
+      addToast({ type: 'error', title: 'Could not delete project', message: error.message });
+    }
   });
 
   const refreshSources = useMutation({
@@ -238,10 +284,8 @@ export function WorkbenchPage() {
 
   const submitProject = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!name.trim()) {
-      addToast({ type: 'warning', title: 'Give the project a name' });
-      return;
-    }
+    setAttempted(true);
+    if (!name.trim() || dateError) return;
     const config: WorkspaceProject['config'] = {
       layer: layer as (typeof TEMPORAL_LAYERS)[number],
       startDate,
@@ -361,7 +405,14 @@ export function WorkbenchPage() {
                     value={name}
                     onChange={(event) => setName(event.target.value)}
                     placeholder="e.g. Amazon frontier watch"
+                    aria-invalid={Boolean(nameError)}
+                    aria-describedby={nameError ? 'project-name-error' : undefined}
                   />
+                  {nameError && (
+                    <p id="project-name-error" className="field-error" role="alert">
+                      {nameError}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="label" htmlFor="project-area">
@@ -432,6 +483,7 @@ export function WorkbenchPage() {
                       className="input"
                       value={startDate}
                       onChange={(event) => setStartDate(event.target.value)}
+                      aria-invalid={Boolean(dateError)}
                     />
                   </div>
                   <div>
@@ -444,9 +496,15 @@ export function WorkbenchPage() {
                       className="input"
                       value={endDate}
                       onChange={(event) => setEndDate(event.target.value)}
+                      aria-invalid={Boolean(dateError)}
                     />
                   </div>
                 </div>
+                {dateError && (
+                  <p className="field-error" role="alert">
+                    {dateError}
+                  </p>
+                )}
                 <div>
                   <label className="label" htmlFor="project-algorithm">
                     Detector
@@ -530,7 +588,16 @@ export function WorkbenchPage() {
               </div>
 
               {snapshot.isLoading ? (
-                <p className="mt-3 text-sm text-ink-muted">Loading workspace…</p>
+                <p className="mt-3 text-sm text-ink-muted" role="status">
+                  Loading workspace…
+                </p>
+              ) : snapshot.isError ? (
+                <div className="alert alert-danger mt-3 flex-col items-start" role="alert">
+                  <span>Could not load the workspace: {snapshot.error.message}</span>
+                  <button type="button" className="btn mt-2" onClick={() => snapshot.refetch()}>
+                    Retry
+                  </button>
+                </div>
               ) : projects.length === 0 ? (
                 <p className="mt-3 text-sm text-ink-muted">
                   Nothing saved yet. The form above creates the first project; nothing leaves this machine.
@@ -544,6 +611,7 @@ export function WorkbenchPage() {
                         <button
                           type="button"
                           onClick={() => setSearchParams({ project: project.id })}
+                          aria-current={active ? 'true' : undefined}
                           className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors ${
                             active
                               ? 'border-brand-500/40 bg-brand-500/10'
@@ -613,18 +681,15 @@ export function WorkbenchPage() {
                         className="btn btn-ghost"
                         onClick={() => startEdit(selected)}
                         disabled={editingId === selected.id}
+                        title={editingId === selected.id ? 'This project is already open in the editor' : 'Edit this project'}
                       >
                         <Pencil className="h-4 w-4" aria-hidden="true" />
                         {editingId === selected.id ? 'Editing…' : 'Edit'}
                       </button>
                       <button
                         type="button"
-                        className="btn btn-ghost text-red-300"
-                        onClick={() => {
-                          if (window.confirm(`Delete “${selected.name}” and its run history?`)) {
-                            removeProject.mutate(selected.id);
-                          }
-                        }}
+                        className="btn btn-ghost text-danger"
+                        onClick={() => setDeleteOpen(true)}
                         disabled={removeProject.isPending}
                       >
                         <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -648,46 +713,45 @@ export function WorkbenchPage() {
                   </dl>
 
                   <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <label htmlFor="run-note" className="sr-only">
+                      Run note
+                    </label>
                     <input
+                      id="run-note"
                       className="input max-w-sm flex-1"
                       placeholder="Run note (optional) — e.g. post-fire review"
                       value={note}
                       onChange={(event) => setNote(event.target.value)}
                       maxLength={280}
                     />
-                    <a
-                      className={`btn btn-ghost ${latestRun ? '' : 'pointer-events-none opacity-40'}`}
-                      href={latestRun ? exportUrl(selected.id, 'csv') : undefined}
+                    <ExportAction
+                      href={latestRun ? exportUrl(selected.id, 'csv') : null}
+                      icon={<Download className="h-4 w-4" aria-hidden="true" />}
+                      label="CSV"
                       download
-                    >
-                      <Download className="h-4 w-4" aria-hidden="true" />
-                      CSV
-                    </a>
-                    <a
-                      className={`btn btn-ghost ${latestRun ? '' : 'pointer-events-none opacity-40'}`}
-                      href={latestRun ? exportUrl(selected.id, 'json') : undefined}
+                      disabledReason="Run the project once to unlock exports"
+                    />
+                    <ExportAction
+                      href={latestRun ? exportUrl(selected.id, 'json') : null}
+                      icon={<FileJson className="h-4 w-4" aria-hidden="true" />}
+                      label="JSON"
                       download
-                    >
-                      <FileJson className="h-4 w-4" aria-hidden="true" />
-                      JSON
-                    </a>
-                    <a
-                      className={`btn btn-ghost ${latestRun ? '' : 'pointer-events-none opacity-40'}`}
-                      href={latestRun ? exportUrl(selected.id, 'geojson') : undefined}
+                      disabledReason="Run the project once to unlock exports"
+                    />
+                    <ExportAction
+                      href={latestRun ? exportUrl(selected.id, 'geojson') : null}
+                      icon={<Map className="h-4 w-4" aria-hidden="true" />}
+                      label="GeoJSON"
                       download
-                    >
-                      <Map className="h-4 w-4" aria-hidden="true" />
-                      GeoJSON
-                    </a>
-                    <a
-                      className={`btn btn-ghost ${latestRun ? '' : 'pointer-events-none opacity-40'}`}
-                      href={latestRun ? briefUrl(selected.id) : undefined}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <FileText className="h-4 w-4" aria-hidden="true" />
-                      Printable brief
-                    </a>
+                      disabledReason="Run the project once to unlock exports"
+                    />
+                    <ExportAction
+                      href={latestRun ? briefUrl(selected.id) : null}
+                      icon={<FileText className="h-4 w-4" aria-hidden="true" />}
+                      label="Printable brief"
+                      external
+                      disabledReason="Run the project once to unlock the brief"
+                    />
                     <button type="button" className="btn btn-ghost" onClick={() => saveEnvelope(selected)}>
                       <Briefcase className="h-4 w-4" aria-hidden="true" />
                       Envelope
@@ -817,6 +881,7 @@ export function WorkbenchPage() {
                           setCompareTargetId(compareBase);
                         }}
                         disabled={!compareBase || !compareTarget}
+                        title={!compareBase || !compareTarget ? 'Pick two runs first' : 'Swap base and compare runs'}
                       >
                         <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
                         Swap
@@ -872,7 +937,7 @@ export function WorkbenchPage() {
                         Comparing…
                       </p>
                     ) : comparison.isError ? (
-                      <p className="mt-3 text-sm text-red-300">
+                      <p className="mt-3 text-sm text-danger" role="alert">
                         Could not compare these runs: {comparison.error.message}
                       </p>
                     ) : comparison.data ? (
@@ -989,6 +1054,22 @@ export function WorkbenchPage() {
           </section>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        title="Delete this project?"
+        description={
+          selected
+            ? `“${selected.name}” and its run history will be removed. This cannot be undone. Exports already downloaded are not affected.`
+            : 'This project and its run history will be removed. This cannot be undone.'
+        }
+        confirmLabel="Delete project"
+        pending={removeProject.isPending}
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={() => {
+          if (selected) removeProject.mutate(selected.id);
+        }}
+      />
     </div>
   );
 }

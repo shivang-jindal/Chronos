@@ -69,14 +69,25 @@ function sourceStatus(registry: SourceRegistry): SourceStatus {
   };
 }
 
+/**
+ * One CSV cell: quote when needed and neutralise spreadsheet formulas. A cell
+ * starting with = + - @ (or a tab/CR) is executed by Excel/Sheets, so it is
+ * prefixed with an apostrophe to force text.
+ */
+function csvCell(value: unknown): string {
+  let text = value === null || value === undefined ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 function csvFor(run: ChangeBriefRun, projectName: string): string {
   const rows: string[] = [
-    `project,${JSON.stringify(projectName)}`,
-    `generated_at,${run.output.generatedAt}`,
-    'output_basis,illustrative deterministic model (not pixel-derived, not validated)',
-    `cross_check_feed,${JSON.stringify(run.output.source.label)}`,
-    `cross_check_mode,${run.output.source.mode}`,
-    `headline,${JSON.stringify(run.output.headline)}`,
+    ['project', csvCell(projectName)].join(','),
+    ['generated_at', csvCell(run.output.generatedAt)].join(','),
+    ['output_basis', csvCell('illustrative deterministic model (not pixel-derived, not validated)')].join(','),
+    ['cross_check_feed', csvCell(run.output.source.label)].join(','),
+    ['cross_check_mode', csvCell(run.output.source.mode)].join(','),
+    ['headline', csvCell(run.output.headline)].join(','),
     '',
     'event_id,change_type,area_ha,confidence,centroid_lat,centroid_lon'
   ];
@@ -89,12 +100,12 @@ function csvFor(run: ChangeBriefRun, projectName: string): string {
         event.confidence,
         event.centroid.lat,
         event.centroid.lon
-      ].join(',')
+      ].map(csvCell).join(',')
     );
   }
   rows.push('', 'change_type,count,area_ha');
   for (const row of run.output.byType) {
-    rows.push([row.type, row.count, row.areaHa].join(','));
+    rows.push([row.type, row.count, row.areaHa].map(csvCell).join(','));
   }
   return `${rows.join('\n')}\n`;
 }

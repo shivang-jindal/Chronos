@@ -1,3 +1,4 @@
+import { LogoMark } from './LogoMark';
 import { useState, useEffect, useRef } from 'react';
 import { Link, Outlet, useLocation, NavLink, useNavigate } from 'react-router-dom';
 import {
@@ -106,7 +107,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-brand-400/30 bg-brand-500/10 text-brand-300">
-        <Globe className="h-5 w-5" aria-hidden="true" />
+        <LogoMark />
       </span>
       {!compact && <span className="truncate text-base font-bold tracking-tight text-ink">Chronos</span>}
     </span>

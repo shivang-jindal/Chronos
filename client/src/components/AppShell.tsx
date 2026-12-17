@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Outlet, useLocation, NavLink, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, NavLink, useNavigate } from 'react-router-dom';
 import {
   Menu,
   X,
@@ -19,6 +19,7 @@ import {
   Satellite
 } from 'lucide-react';
 import { useToast } from './Toast';
+import { useAuth } from '../lib/auth';
 import { useChronosStore } from '../store/chronosStore';
 import { TemporalControl } from './TemporalControl';
 import { LayerPanel } from './LayerPanel';
@@ -70,6 +71,36 @@ const TOOL_ACTIONS = [
 
 const ICON_BUTTON =
   'rounded-lg p-2 text-ink-muted transition-colors hover:bg-white/5 hover:text-ink focus-visible:outline-2';
+
+/** Signed-out visitors get a sign-in link; signed-in ones see who they are. */
+function AccountControl() {
+  const { user, loading, signOut } = useAuth();
+  if (loading) return null;
+
+  if (!user) {
+    return (
+      <Link to="/sign-in" className="btn px-2.5 text-xs">
+        Sign in
+      </Link>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-1">
+      <span className="hidden max-w-36 truncate text-xs text-ink-muted lg:block" title={user.email}>
+        {user.displayName}
+      </span>
+      <button
+        type="button"
+        className="btn btn-ghost px-2 text-xs"
+        onClick={() => void signOut()}
+        title={`Sign out ${user.email}`}
+      >
+        Sign out
+      </button>
+    </div>
+  );
+}
 
 function Brand({ compact = false }: { compact?: boolean }) {
   return (
@@ -458,6 +489,8 @@ export function AppShell() {
               </button>
             ))}
           </div>
+
+          <AccountControl />
         </header>
 
         <main id="main" className="relative min-h-0 flex-1 overflow-y-auto">

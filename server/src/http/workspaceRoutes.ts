@@ -18,7 +18,7 @@ import {
   type SourceStatus
 } from '@chronos/shared';
 
-import { asyncHandler, validateBody } from './middleware.js';
+import { asyncHandler, requireAuthenticated, validateBody } from './middleware.js';
 import { buildChangeBrief, compareBriefs } from '../domain/workbench.js';
 import type { SourceRegistry } from '../providers/sources.js';
 import type { WorkspaceStore } from '../store/workspaceStore.js';
@@ -279,20 +279,7 @@ function briefHtml(projectName: string, run: ChangeBriefRun): string {
 export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies): Router {
   const router = Router();
 
-  router.get(
-    '/v1/workspace',
-    asyncHandler(async (_req, res) => {
-      const [projects, runs] = await Promise.all([store.listProjects(), store.listRuns()]);
-      res.json(
-        workspaceSnapshotSchema.parse({
-          projects,
-          runs,
-          sources: [sourceStatus(registry)]
-        })
-      );
-    })
-  );
-
+  /* Public: source status is shared reference data, not saved user work. */
   router.get('/v1/sources', (_req, res) => {
     res.json({ sources: [sourceStatus(registry)] });
   });
@@ -305,10 +292,33 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
     })
   );
 
+  /*
+   * Everything below reads or writes saved work, so it requires a signed-in
+   * caller and only ever touches that caller's projects and runs. The gate is
+   * scoped to these prefixes: an unscoped `router.use` would also answer for
+   * public routes that merely fall through this router.
+   */
+  router.use(['/v1/workspace', '/v1/projects', '/v1/runs', '/v1/league'], requireAuthenticated());
+
+  router.get(
+    '/v1/workspace',
+    asyncHandler(async (req, res) => {
+      const owner = req.principal!.user.id;
+      const [projects, runs] = await Promise.all([store.listProjects(owner), store.listRuns(undefined, owner)]);
+      res.json(
+        workspaceSnapshotSchema.parse({
+          projects,
+          runs,
+          sources: [sourceStatus(registry)]
+        })
+      );
+    })
+  );
+
   router.get(
     '/v1/projects',
-    asyncHandler(async (_req, res) => {
-      res.json({ projects: await store.listProjects() });
+    asyncHandler(async (req, res) => {
+      res.json({ projects: await store.listProjects(req.principal!.user.id) });
     })
   );
 
@@ -317,7 +327,7 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
     validateBody(projectInputSchema),
     asyncHandler(async (req, res) => {
       const body = req.body as z.infer<typeof projectInputSchema>;
-      const project = await store.createProject(APP_KIND, body.name, body.config);
+      const project = await store.createProject(APP_KIND, body.name, body.config, req.principal!.user.id);
       res.status(201).json(project);
     })
   );
@@ -325,7 +335,7 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
   router.get(
     '/v1/projects/:id',
     asyncHandler(async (req, res) => {
-      const project = await store.getProject(req.params.id ?? '');
+      const project = await store.getProject(req.params.id ?? '', req.principal!.user.id);
       if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
       res.json(project);
     })
@@ -336,7 +346,7 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
     validateBody(projectPatchSchema),
     asyncHandler(async (req, res) => {
       const body = req.body as z.infer<typeof projectPatchSchema>;
-      const project = await store.updateProject(req.params.id ?? '', body);
+      const project = await store.updateProject(req.params.id ?? '', body, req.principal!.user.id);
       if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
       res.json(project);
     })
@@ -345,7 +355,7 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
   router.delete(
     '/v1/projects/:id',
     asyncHandler(async (req, res) => {
-      const removed = await store.deleteProject(req.params.id ?? '');
+      const removed = await store.deleteProject(req.params.id ?? '', req.principal!.user.id);
       if (!removed) throw failure('Project not found', 404, 'NOT_FOUND');
       res.status(204).end();
     })
@@ -354,9 +364,9 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
   router.get(
     '/v1/projects/:id/runs',
     asyncHandler(async (req, res) => {
-      const project = await store.getProject(req.params.id ?? '');
+      const project = await store.getProject(req.params.id ?? '', req.principal!.user.id);
       if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
-      res.json({ runs: await store.listRuns(project.id) });
+      res.json({ runs: await store.listRuns(project.id, req.principal!.user.id) });
     })
   );
 
@@ -364,7 +374,8 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
     '/v1/projects/:id/runs',
     validateBody(runInputSchema),
     asyncHandler(async (req, res) => {
-      const project = await store.getProject(req.params.id ?? '');
+      const owner = req.principal!.user.id;
+      const project = await store.getProject(req.params.id ?? '', owner);
       if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
 
       const body = req.body as z.infer<typeof runInputSchema>;
@@ -382,16 +393,16 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
         summary: brief.summary,
         note: body.note ?? null,
         output: brief.output
-      });
+      }, owner);
 
-      res.status(201).json({ run: changeBriefRunSchema.parse(run), project: await store.getProject(project.id) });
+      res.status(201).json({ run: changeBriefRunSchema.parse(run), project: await store.getProject(project.id, owner) });
     })
   );
 
   router.get(
     '/v1/runs/:id',
     asyncHandler(async (req, res) => {
-      const run = await store.getRun(req.params.id ?? '');
+      const run = await store.getRun(req.params.id ?? '', req.principal!.user.id);
       if (!run) throw failure('Run not found', 404, 'NOT_FOUND');
       res.json(run);
     })
@@ -409,16 +420,17 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
         throw failure('Pass ?to=<runId> with the run to compare against', 400, 'VALIDATION_ERROR');
       }
 
+      const owner = req.principal!.user.id;
       const [baseRecord, compareRecord] = await Promise.all([
-        store.getRun(req.params.id ?? ''),
-        store.getRun(query.data.to)
+        store.getRun(req.params.id ?? '', owner),
+        store.getRun(query.data.to, owner)
       ]);
       if (!baseRecord || !compareRecord) throw failure('Run not found', 404, 'NOT_FOUND');
       if (baseRecord.projectId !== compareRecord.projectId) {
         throw failure('Runs belong to different projects', 400, 'CROSS_PROJECT');
       }
 
-      const project = await store.getProject(baseRecord.projectId);
+      const project = await store.getProject(baseRecord.projectId, owner);
       if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
 
       res.json(
@@ -432,19 +444,19 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
   );
 
   /** One stored run with its project name, for per-run exports and briefs. */
-  async function runWithProject(runId: string): Promise<{ projectName: string; run: ChangeBriefRun }> {
-    const record = await store.getRun(runId);
+  async function runWithProject(runId: string, ownerId: string): Promise<{ projectName: string; run: ChangeBriefRun }> {
+    const record = await store.getRun(runId, ownerId);
     if (!record) throw failure('Run not found', 404, 'NOT_FOUND');
-    const project = await store.getProject(record.projectId);
+    const project = await store.getProject(record.projectId, ownerId);
     if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
     return { projectName: project.name, run: changeBriefRunSchema.parse(record) };
   }
 
   /** Latest stored run for a project, or a clear 409 when there is nothing to export. */
-  async function latestRun(projectId: string): Promise<{ projectName: string; run: ChangeBriefRun }> {
-    const project = await store.getProject(projectId);
+  async function latestRun(projectId: string, ownerId: string): Promise<{ projectName: string; run: ChangeBriefRun }> {
+    const project = await store.getProject(projectId, ownerId);
     if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
-    const [run] = await store.listRuns(projectId);
+    const [run] = await store.listRuns(projectId, ownerId);
     if (!run) throw failure('Run the project once before exporting', 409, 'NO_RUN');
     return { projectName: project.name, run: changeBriefRunSchema.parse(run) };
   }
@@ -455,7 +467,7 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
       const query = exportQuerySchema.safeParse(req.query);
       if (!query.success) throw failure('Unsupported export format', 400, 'VALIDATION_ERROR');
 
-      const { projectName, run } = await latestRun(req.params.id ?? '');
+      const { projectName, run } = await latestRun(req.params.id ?? '', req.principal!.user.id);
       sendExport(res, projectName, run, query.data.format);
     })
   );
@@ -463,7 +475,7 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
   router.get(
     '/v1/projects/:id/brief',
     asyncHandler(async (req, res) => {
-      const { projectName, run } = await latestRun(req.params.id ?? '');
+      const { projectName, run } = await latestRun(req.params.id ?? '', req.principal!.user.id);
       res.type('text/html; charset=utf-8');
       res.send(briefHtml(projectName, run));
     })
@@ -475,7 +487,7 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
       const query = exportQuerySchema.safeParse(req.query);
       if (!query.success) throw failure('Unsupported export format', 400, 'VALIDATION_ERROR');
 
-      const { projectName, run } = await runWithProject(req.params.id ?? '');
+      const { projectName, run } = await runWithProject(req.params.id ?? '', req.principal!.user.id);
       sendExport(res, projectName, run, query.data.format);
     })
   );
@@ -483,7 +495,7 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
   router.get(
     '/v1/runs/:id/brief',
     asyncHandler(async (req, res) => {
-      const { projectName, run } = await runWithProject(req.params.id ?? '');
+      const { projectName, run } = await runWithProject(req.params.id ?? '', req.principal!.user.id);
       res.type('text/html; charset=utf-8');
       res.send(briefHtml(projectName, run));
     })
@@ -492,7 +504,7 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
   router.get(
     '/v1/projects/:id/envelope',
     asyncHandler(async (req, res) => {
-      const project = await store.getProject(req.params.id ?? '');
+      const project = await store.getProject(req.params.id ?? '', req.principal!.user.id);
       if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
       res.json(toEnvelope(workspaceProjectSchema.parse(project)));
     })
@@ -521,7 +533,8 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
       const project = await store.createProject(
         APP_KIND,
         `${envelope.name} (from ${envelope.kind})`,
-        imported.config
+        imported.config,
+        req.principal!.user.id
       );
       res.status(201).json({ project, matched: imported.matched });
     })

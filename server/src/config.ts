@@ -1,6 +1,14 @@
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
+const booleanish = z
+  .union([z.boolean(), z.string()])
+  .transform((value) =>
+    typeof value === 'boolean'
+      ? value
+      : ['1', 'true', 'yes', 'on'].includes(value.trim().toLowerCase())
+  );
+
 /**
  * Runtime configuration. Everything is validated once at startup so the
  * process fails fast instead of misbehaving in production.
@@ -25,7 +33,26 @@ export const configSchema = z.object({
    * `embedded` keeps a clone, CI, and offline machines deterministic. `live`
    * opts into the public feed, with a timeout, TTL cache, and fallback.
    */
-  SOURCE_MODE: z.enum(['live', 'embedded']).default('embedded')
+  SOURCE_MODE: z.enum(['live', 'embedded']).default('embedded'),
+  /**
+   * Where accounts and sessions live. Defaults next to the workspace file so
+   * `npm run dev`, `npm start`, and the test runner resolve the same document.
+   */
+  AUTH_FILE: z
+    .string()
+    .min(1)
+    .default(fileURLToPath(new URL('../.data/auth.json', import.meta.url))),
+  /**
+   * Firebase project id used to verify Google sign-in ID tokens. Optional:
+   * with no value the Google button is disabled and the endpoint refuses work.
+   * This is an identifier, not a secret.
+   */
+  FIREBASE_PROJECT_ID: z.string().trim().min(1).optional(),
+  SESSION_COOKIE_NAME: z.string().trim().min(1).default('chronos_session'),
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 365).default(24 * 14),
+  /** Defaults to true when NODE_ENV=production. */
+  COOKIE_SECURE: booleanish.optional(),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20)
 });
 
 export type AppConfig = z.infer<typeof configSchema>;

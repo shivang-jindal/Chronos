@@ -8,9 +8,13 @@ import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { createLogger } from '../src/logger.js';
+import { AuthService } from '../src/services/auth.service.js';
+import { AuthStore } from '../src/store/authStore.js';
 
 let directory: string;
 let dataFile: string;
+let authFile: string;
+let cookie: string;
 
 function buildApp() {
   const config = loadConfig({
@@ -18,12 +22,25 @@ function buildApp() {
     LOG_LEVEL: 'silent',
     PORT: '4100',
     SOURCE_MODE: 'embedded',
-    DATA_FILE: dataFile
+    DATA_FILE: dataFile,
+    AUTH_FILE: authFile,
+    AUTH_RATE_LIMIT_MAX: '1000'
   } as NodeJS.ProcessEnv);
   return createApp({ config, logger: createLogger(config) });
 }
 
 const app = () => buildApp();
+
+/** Saved work requires a session; this adds the test account's cookie. */
+function api() {
+  const instance = app();
+  return {
+    get: (path: string) => request(instance).get(path).set('Cookie', cookie),
+    post: (path: string) => request(instance).post(path).set('Cookie', cookie),
+    patch: (path: string) => request(instance).patch(path).set('Cookie', cookie),
+    delete: (path: string) => request(instance).delete(path).set('Cookie', cookie)
+  };
+}
 
 const projectBody = {
   name: 'Amazon frontier watch',
@@ -42,6 +59,11 @@ const projectBody = {
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), 'chronos-workspace-'));
   dataFile = join(directory, 'workspace.json');
+  authFile = join(directory, 'auth.json');
+  const store = new AuthStore(authFile);
+  const user = await store.upsertUser({ email: 'workspace-test@example.com', displayName: 'Workspace Test' });
+  const session = await new AuthService(store, 1).createSession(user.id);
+  cookie = `chronos_session=${session.token}`;
 });
 
 afterAll(async () => {
@@ -53,7 +75,11 @@ describe('workspace', () => {
   let runId = '';
 
   it('starts from an honest, offline-first state', async () => {
-    const response = await request(app()).get('/api/v1/workspace').expect(200);
+    // The simulator's public endpoints stay open; saved work does not.
+    await request(app()).get('/api/v1/sources').expect(200);
+    await request(app()).get('/api/v1/workspace').expect(401);
+
+    const response = await api().get('/api/v1/workspace').expect(200);
     expect(response.body.projects).toEqual([]);
     expect(response.body.runs).toEqual([]);
     expect(response.body.sources[0]).toMatchObject({
@@ -66,7 +92,7 @@ describe('workspace', () => {
   });
 
   it('saves a named project', async () => {
-    const response = await request(app()).post('/api/v1/projects').send(projectBody).expect(201);
+    const response = await api().post('/api/v1/projects').send(projectBody).expect(201);
     expect(response.body.name).toBe('Amazon frontier watch');
     expect(response.body.kind).toBe('chronos');
     expect(response.body.runCount).toBe(0);
@@ -74,7 +100,7 @@ describe('workspace', () => {
   });
 
   it('runs the project into a stored change brief', async () => {
-    const response = await request(app())
+    const response = await api()
       .post(`/api/v1/projects/${projectId}/runs`)
       .send({ note: 'First pass' })
       .expect(201);
@@ -91,7 +117,7 @@ describe('workspace', () => {
   });
 
   it('survives a new app instance reading the same file', async () => {
-    const response = await request(app()).get('/api/v1/workspace').expect(200);
+    const response = await api().get('/api/v1/workspace').expect(200);
     expect(response.body.projects).toHaveLength(1);
     expect(response.body.projects[0].runCount).toBe(1);
     expect(response.body.runs).toHaveLength(1);
@@ -99,19 +125,19 @@ describe('workspace', () => {
   });
 
   it('exports the stored run as CSV and JSON', async () => {
-    const csv = await request(app()).get(`/api/v1/projects/${projectId}/export?format=csv`).expect(200);
+    const csv = await api().get(`/api/v1/projects/${projectId}/export?format=csv`).expect(200);
     expect(csv.headers['content-type']).toContain('text/csv');
     expect(csv.text).toContain('event_id,change_type,area_ha,confidence');
     expect(csv.text).toContain('Amazon frontier watch');
 
-    const json = await request(app()).get(`/api/v1/projects/${projectId}/export?format=json`).expect(200);
+    const json = await api().get(`/api/v1/projects/${projectId}/export?format=json`).expect(200);
     expect(json.body.format).toBe('chronos-brief/1');
     expect(json.body.output.events.length).toBeGreaterThan(0);
     expect(json.body.project).toBe('Amazon frontier watch');
   });
 
   it('exports the stored run as GeoJSON point features', async () => {
-    const response = await request(app())
+    const response = await api()
       .get(`/api/v1/projects/${projectId}/export?format=geojson`)
       .expect(200);
     expect(response.headers['content-type']).toContain('application/geo+json');
@@ -128,27 +154,27 @@ describe('workspace', () => {
   });
 
   it('exports any stored run by id', async () => {
-    const geojson = await request(app()).get(`/api/v1/runs/${runId}/export?format=geojson`).expect(200);
+    const geojson = await api().get(`/api/v1/runs/${runId}/export?format=geojson`).expect(200);
     const body = JSON.parse(geojson.text) as { run: string; features: unknown[] };
     expect(body.run).toBe(runId);
     expect(body.features.length).toBeGreaterThan(0);
 
-    const json = await request(app()).get(`/api/v1/runs/${runId}/export?format=json`).expect(200);
+    const json = await api().get(`/api/v1/runs/${runId}/export?format=json`).expect(200);
     expect(json.body.run).toBe(runId);
     expect(json.body.outputBasis).toBe('illustrative-deterministic-model');
 
-    const csv = await request(app()).get(`/api/v1/runs/${runId}/export?format=csv`).expect(200);
+    const csv = await api().get(`/api/v1/runs/${runId}/export?format=csv`).expect(200);
     expect(csv.text).toContain('event_id,change_type,area_ha,confidence');
 
-    const brief = await request(app()).get(`/api/v1/runs/${runId}/brief`).expect(200);
+    const brief = await api().get(`/api/v1/runs/${runId}/brief`).expect(200);
     expect(brief.text).toContain('Chronos change brief');
 
-    await request(app()).get('/api/v1/runs/nope/export').expect(404);
-    await request(app()).get(`/api/v1/runs/${runId}/export?format=kml`).expect(400);
+    await api().get('/api/v1/runs/nope/export').expect(404);
+    await api().get(`/api/v1/runs/${runId}/export?format=kml`).expect(400);
   });
 
   it('renders a printable brief', async () => {
-    const response = await request(app()).get(`/api/v1/projects/${projectId}/brief`).expect(200);
+    const response = await api().get(`/api/v1/projects/${projectId}/brief`).expect(200);
     expect(response.headers['content-type']).toContain('text/html');
     expect(response.text).toContain('Amazon frontier watch');
     expect(response.text).toContain('Chronos change brief');
@@ -157,10 +183,10 @@ describe('workspace', () => {
   });
 
   it('exchanges a league envelope and imports it back', async () => {
-    const envelope = await request(app()).get(`/api/v1/projects/${projectId}/envelope`).expect(200);
+    const envelope = await api().get(`/api/v1/projects/${projectId}/envelope`).expect(200);
     expect(envelope.body).toMatchObject({ format: 'gods-eye/1', kind: 'chronos' });
 
-    const imported = await request(app())
+    const imported = await api()
       .post('/api/v1/league/import')
       .send(envelope.body)
       .expect(201);
@@ -169,7 +195,7 @@ describe('workspace', () => {
   });
 
   it('narrows a sibling envelope to the area of interest it carries', async () => {
-    const imported = await request(app())
+    const imported = await api()
       .post('/api/v1/league/import')
       .send({
         format: 'gods-eye/1',
@@ -190,24 +216,24 @@ describe('workspace', () => {
   });
 
   it('refuses to export a project that has never run', async () => {
-    const created = await request(app())
+    const created = await api()
       .post('/api/v1/projects')
       .send({ ...projectBody, name: 'No runs yet' })
       .expect(201);
 
-    const response = await request(app()).get(`/api/v1/projects/${created.body.id}/export`).expect(409);
+    const response = await api().get(`/api/v1/projects/${created.body.id}/export`).expect(409);
     expect(response.body.error.code).toBe('NO_RUN');
   });
 
   it('returns structured 404s for unknown work', async () => {
-    await request(app()).get('/api/v1/projects/nope').expect(404);
-    await request(app()).get('/api/v1/runs/nope').expect(404);
+    await api().get('/api/v1/projects/nope').expect(404);
+    await api().get('/api/v1/runs/nope').expect(404);
   });
 
   it('deletes a project together with its runs', async () => {
-    await request(app()).delete(`/api/v1/projects/${projectId}`).expect(204);
-    await request(app()).get(`/api/v1/runs/${runId}`).expect(404);
-    const response = await request(app()).get('/api/v1/workspace').expect(200);
+    await api().delete(`/api/v1/projects/${projectId}`).expect(204);
+    await api().get(`/api/v1/runs/${runId}`).expect(404);
+    const response = await api().get('/api/v1/workspace').expect(200);
     expect(response.body.projects.map((project: { name: string }) => project.name)).not.toContain(
       'Amazon frontier watch'
     );
@@ -220,15 +246,15 @@ describe('project editing and run comparison', () => {
   let secondRunId = '';
 
   it('creates a project and its first run', async () => {
-    const created = await request(app()).post('/api/v1/projects').send(projectBody).expect(201);
+    const created = await api().post('/api/v1/projects').send(projectBody).expect(201);
     projectId = created.body.id;
 
-    const run = await request(app()).post(`/api/v1/projects/${projectId}/runs`).send({}).expect(201);
+    const run = await api().post(`/api/v1/projects/${projectId}/runs`).send({}).expect(201);
     firstRunId = run.body.run.id;
   });
 
   it('updates the name and configuration through PATCH', async () => {
-    const response = await request(app())
+    const response = await api()
       .patch(`/api/v1/projects/${projectId}`)
       .send({
         name: 'Amazon frontier watch (tightened)',
@@ -243,13 +269,13 @@ describe('project editing and run comparison', () => {
   });
 
   it('rejects an empty patch and unknown projects', async () => {
-    const empty = await request(app()).patch(`/api/v1/projects/${projectId}`).send({}).expect(400);
+    const empty = await api().patch(`/api/v1/projects/${projectId}`).send({}).expect(400);
     expect(empty.body.error.code).toBe('VALIDATION_ERROR');
-    await request(app()).patch('/api/v1/projects/nope').send({ name: 'x' }).expect(404);
+    await api().patch('/api/v1/projects/nope').send({ name: 'x' }).expect(404);
   });
 
   it('runs the tightened configuration into a second brief', async () => {
-    const response = await request(app())
+    const response = await api()
       .post(`/api/v1/projects/${projectId}/runs`)
       .send({ note: 'After tightening' })
       .expect(201);
@@ -259,7 +285,7 @@ describe('project editing and run comparison', () => {
   });
 
   it('compares two stored runs with signed deltas', async () => {
-    const response = await request(app())
+    const response = await api()
       .get(`/api/v1/runs/${secondRunId}/compare?to=${firstRunId}`)
       .expect(200);
 
@@ -284,20 +310,20 @@ describe('project editing and run comparison', () => {
   });
 
   it('requires a target and refuses cross-project comparisons', async () => {
-    await request(app()).get(`/api/v1/runs/${firstRunId}/compare`).expect(400);
-    await request(app()).get(`/api/v1/runs/${firstRunId}/compare?to=nope`).expect(404);
+    await api().get(`/api/v1/runs/${firstRunId}/compare`).expect(400);
+    await api().get(`/api/v1/runs/${firstRunId}/compare?to=nope`).expect(404);
 
-    const other = await request(app())
+    const other = await api()
       .post('/api/v1/projects')
       .send({ ...projectBody, name: 'Other project' })
       .expect(201);
-    const otherRun = await request(app()).post(`/api/v1/projects/${other.body.id}/runs`).send({}).expect(201);
+    const otherRun = await api().post(`/api/v1/projects/${other.body.id}/runs`).send({}).expect(201);
 
-    const response = await request(app())
+    const response = await api()
       .get(`/api/v1/runs/${firstRunId}/compare?to=${otherRun.body.run.id}`)
       .expect(400);
     expect(response.body.error.code).toBe('CROSS_PROJECT');
 
-    await request(app()).delete(`/api/v1/projects/${other.body.id}`).expect(204);
+    await api().delete(`/api/v1/projects/${other.body.id}`).expect(204);
   });
 });

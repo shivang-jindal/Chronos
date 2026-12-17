@@ -20,6 +20,8 @@ export interface StoreProject<C> {
   kind: string;
   name: string;
   config: C;
+  /** Account that created the project. Null for projects saved before sign-in existed. */
+  ownerId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -106,20 +108,36 @@ export class WorkspaceStore<C, O> {
     return { ...project, runCount: runs.length, lastRunAt: last };
   }
 
-  async listProjects(): Promise<ProjectSummary<C>[]> {
+  /**
+   * Finds a project, optionally scoped to its owner. A project owned by
+   * someone else resolves as missing, never as forbidden, so the API cannot be
+   * used to probe for the existence of foreign ids.
+   */
+  private findProject(id: string, ownerId?: string): StoreProject<C> | null {
+    const project = this.snapshot.projects.find((candidate) => candidate.id === id);
+    if (!project || (ownerId !== undefined && project.ownerId !== ownerId)) return null;
+    return project;
+  }
+
+  private ownsProject(projectId: string, ownerId?: string): boolean {
+    return this.findProject(projectId, ownerId) !== null;
+  }
+
+  async listProjects(ownerId?: string): Promise<ProjectSummary<C>[]> {
     await this.ready();
-    return [...this.snapshot.projects]
+    return this.snapshot.projects
+      .filter((project) => ownerId === undefined || project.ownerId === ownerId)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((project) => this.decorate(project));
   }
 
-  async getProject(id: string): Promise<ProjectSummary<C> | null> {
+  async getProject(id: string, ownerId?: string): Promise<ProjectSummary<C> | null> {
     await this.ready();
-    const project = this.snapshot.projects.find((candidate) => candidate.id === id);
+    const project = this.findProject(id, ownerId);
     return project ? this.decorate(project) : null;
   }
 
-  async createProject(kind: string, name: string, config: C): Promise<ProjectSummary<C>> {
+  async createProject(kind: string, name: string, config: C, ownerId?: string): Promise<ProjectSummary<C>> {
     await this.ready();
     const now = new Date().toISOString();
     const project: StoreProject<C> = {
@@ -127,6 +145,7 @@ export class WorkspaceStore<C, O> {
       kind,
       name,
       config,
+      ownerId: ownerId ?? null,
       createdAt: now,
       updatedAt: now
     };
@@ -144,10 +163,11 @@ export class WorkspaceStore<C, O> {
 
   async updateProject(
     id: string,
-    patch: { name?: string; config?: C }
+    patch: { name?: string; config?: C },
+    ownerId?: string
   ): Promise<ProjectSummary<C> | null> {
     await this.ready();
-    const project = this.snapshot.projects.find((candidate) => candidate.id === id);
+    const project = this.findProject(id, ownerId);
     if (!project) return null;
 
     if (patch.name !== undefined) project.name = patch.name;
@@ -158,31 +178,38 @@ export class WorkspaceStore<C, O> {
     return this.decorate(project);
   }
 
-  async deleteProject(id: string): Promise<boolean> {
+  async deleteProject(id: string, ownerId?: string): Promise<boolean> {
     await this.ready();
-    const before = this.snapshot.projects.length;
+    if (!this.findProject(id, ownerId)) return false;
     this.snapshot.projects = this.snapshot.projects.filter((project) => project.id !== id);
-    if (this.snapshot.projects.length === before) return false;
     this.snapshot.runs = this.snapshot.runs.filter((run) => run.projectId !== id);
     await this.persist();
     return true;
   }
 
-  async listRuns(projectId?: string): Promise<StoreRun<O>[]> {
+  async listRuns(projectId?: string, ownerId?: string): Promise<StoreRun<O>[]> {
     await this.ready();
-    const runs = projectId
-      ? this.snapshot.runs.filter((run) => run.projectId === projectId)
-      : [...this.snapshot.runs];
+    const owned = ownerId === undefined
+      ? null
+      : new Set(this.snapshot.projects.filter((project) => project.ownerId === ownerId).map((project) => project.id));
+    const runs = this.snapshot.runs.filter(
+      (run) => (projectId ? run.projectId === projectId : true) && (owned ? owned.has(run.projectId) : true)
+    );
     return runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async getRun(id: string): Promise<StoreRun<O> | null> {
+  async getRun(id: string, ownerId?: string): Promise<StoreRun<O> | null> {
     await this.ready();
-    return this.snapshot.runs.find((run) => run.id === id) ?? null;
+    const run = this.snapshot.runs.find((candidate) => candidate.id === id);
+    if (!run || !this.ownsProject(run.projectId, ownerId)) return null;
+    return run;
   }
 
-  async addRun(run: Omit<StoreRun<O>, 'id'>): Promise<StoreRun<O>> {
+  async addRun(run: Omit<StoreRun<O>, 'id'>, ownerId?: string): Promise<StoreRun<O>> {
     await this.ready();
+    if (!this.ownsProject(run.projectId, ownerId)) {
+      throw Object.assign(new Error('Project not found'), { statusCode: 404, code: 'NOT_FOUND' });
+    }
     const record: StoreRun<O> = { id: randomUUID(), ...run };
     this.snapshot.runs.unshift(record);
 

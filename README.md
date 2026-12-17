@@ -112,6 +112,27 @@ npm run dev
 
 Copy `.env.example` to `.env` to change ports, CORS origins, or logging.
 
+### Sign-in and saved work
+
+Google is the only sign-in method: the browser obtains a Firebase ID token
+from a Google popup, and the API verifies it against Google's published keys
+(signature, audience, issuer, `google.com` provider, verified email) before
+creating or linking an account. Sessions are opaque random tokens in an
+HTTP-only cookie; only their SHA-256 hashes are stored.
+
+This is a public analysis tool, so **the tools are not gated**. Globe,
+forecasting, scenario building, scene search and the assistant work
+anonymously. Only saved work - the workbench and the change-detection page
+that writes projects - requires an account, and each project and its runs
+belong to the account that created them: another account gets a 404, never a
+peek. Accounts and sessions live in `server/.data/auth.json` next to the
+workspace file (override with `AUTH_FILE`), which keeps the repo's
+no-database architecture intact.
+
+Configure the Firebase project id on the API (`FIREBASE_PROJECT_ID`) and the
+public web config for the client (`VITE_FIREBASE_*`). Without them the Google
+button is disabled with an honest note instead of failing after a click.
+
 ---
 
 ## Scripts
@@ -162,6 +183,13 @@ All endpoints are under `/api/v1` and validate input with Zod.
 | `GET` | `/api/v1/projects/:id/brief` | Printable HTML brief |
 | `GET` | `/api/v1/projects/:id/envelope` | Portable `gods-eye/1` envelope |
 | `POST` | `/api/v1/league/import` | Import an envelope from any league app |
+| `POST` | `/api/v1/auth/google` | Exchange a Firebase ID token for a session cookie |
+| `GET` | `/api/v1/auth/session` | Current account, or `401` when signed out |
+| `GET` | `/api/v1/auth/me` | Current account (requires a session) |
+| `POST` | `/api/v1/auth/logout` | Revoke the session |
+
+Saved-work routes (`/workspace`, `/projects`, `/runs`, `/league/import`) require
+a session; source status stays public.
 
 Validation failures return `400` with a machine-readable `issues` array.
 Unknown routes return a structured `404`. Unexpected failures never leak

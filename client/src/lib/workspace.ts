@@ -9,6 +9,7 @@ import type {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
+    credentials: 'include',
     ...init,
     headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) }
   });

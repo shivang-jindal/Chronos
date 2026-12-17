@@ -8,9 +8,11 @@ import type { AppConfig } from './config.js';
 import type { Logger } from './logger.js';
 import type { ChangeBriefResult, ProjectConfig } from '@chronos/shared';
 import { apiRouter } from './http/routes.js';
+import { createAuthRouter } from './http/authRoutes.js';
 import { createWorkspaceRouter } from './http/workspaceRoutes.js';
-import { createRequestLogger, errorHandler, notFoundHandler } from './http/middleware.js';
+import { attachPrincipal, createRequestLogger, errorHandler, notFoundHandler } from './http/middleware.js';
 import { chronosProvider, SourceRegistry } from './providers/sources.js';
+import { createAuthService } from './services/auth.service.js';
 import { WorkspaceStore } from './store/workspaceStore.js';
 
 export interface AppDependencies {
@@ -27,6 +29,7 @@ export function createApp({ config, logger }: AppDependencies): Express {
 
   const store = new WorkspaceStore<ProjectConfig, ChangeBriefResult>(config.DATA_FILE);
   const registry = new SourceRegistry(chronosProvider, config.SOURCE_MODE);
+  const auth = createAuthService(config);
 
   app.disable('x-powered-by');
   app.use(helmet());
@@ -38,6 +41,7 @@ export function createApp({ config, logger }: AppDependencies): Express {
   );
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
+  app.use(attachPrincipal(auth, config.SESSION_COOKIE_NAME));
   app.use(createRequestLogger(logger));
 
   if (config.NODE_ENV !== 'test') {
@@ -55,6 +59,7 @@ export function createApp({ config, logger }: AppDependencies): Express {
     res.json({ status: 'ok', uptimeSeconds: Math.round(process.uptime()), timestamp: new Date().toISOString() });
   });
 
+  app.use('/api/v1/auth', createAuthRouter(auth, config));
   app.use('/api', createWorkspaceRouter({ store, registry }));
   app.use('/api', apiRouter);
   app.use(notFoundHandler);

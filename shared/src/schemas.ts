@@ -831,3 +831,14 @@ export interface Paginated<T> {
   total: number;
   totalPages: number;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Auth                                                                        */
+/* -------------------------------------------------------------------------- */
+
+/** A Firebase ID token is a JWT; bound its size before any parsing. */
+export const googleSignInSchema = z.object({
+  idToken: z.string().trim().min(20).max(10_000)
+});
+
+export type GoogleSignIn = z.infer<typeof googleSignInSchema>;

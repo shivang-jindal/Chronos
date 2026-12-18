@@ -80,7 +80,10 @@ The workbench is the product's centre of gravity, not a demo panel:
 - **Projects** — a named area, window, detector, confidence threshold, and minimum area, stored server-side in `server/.data/workspace.json`. Projects can be renamed and reconfigured after the fact; their run history stays attached.
 - **Stored runs** — every execution keeps its result, duration, source mode, and optional note, so the brief survives a reload and can be compared later.
 - **Run comparison** — diff any two stored runs of a project: signed deltas for changes, area, confidence split, and each change type, with both absolute sides kept.
+- **Anomaly highlighting** — each comparison also flags what deserves a second look: change types that appeared or vanished, areas that moved by half their base, and a shift in the high-confidence share, ranked by severity with the numbers behind every flag.
+- **Pinned comparison views** — save a named base/compare pair (with an optional note) under its project, reload it later, and delete it when it is stale. Pins survive restarts with the workspace file and disappear when either run is pruned.
 - **Exports** — CSV, JSON, GeoJSON (event centroids as point features), a self-contained printable HTML brief, and a `gods-eye/1` envelope for the other four league apps. Every stored run is exportable individually, not just the latest.
+- **Shareable scenario links** — encode a full change-detection configuration (area, window, algorithm, threshold, change types) into a URL with a human-readable summary; opening the link shows the summary and restores the parameters on request.
 - **Provenance** — each brief records the provider, whether it was `live`, `embedded`, or `cache`, and the exact generation time.
 - **Live or embedded data** — `SOURCE_MODE=live` queries NASA EONET open events with a 5 s timeout and 10-minute TTL; the committed embedded snapshot keeps clones, CI, and offline machines deterministic.
 - **Interop** — a native Chronos envelope round-trips exactly; an envelope from a sibling app is narrowed to the area-of-interest hint it carries.
@@ -166,6 +169,8 @@ All endpoints are under `/api/v1` and validate input with Zod.
 | `POST` | `/api/v1/scenarios` | Evaluate a policy scenario |
 | `POST` | `/api/v1/share-links` | Encode a shareable view |
 | `GET` | `/api/v1/share-links/:token` | Decode a shareable view |
+| `POST` | `/api/v1/scenario-links` | Encode a scenario configuration with its summary |
+| `GET` | `/api/v1/scenario-links/:token` | Decode a scenario link |
 | `POST` | `/api/v1/ai/chat` | Assistant reply + globe actions |
 | `GET` | `/api/v1/workspace` | Projects, runs, and source status |
 | `GET` | `/api/v1/sources` | Data provider status |
@@ -176,7 +181,10 @@ All endpoints are under `/api/v1` and validate input with Zod.
 | `POST` | `/api/v1/projects/:id/runs` | Run the project into a stored brief |
 | `GET` | `/api/v1/projects/:id/runs` | Run history |
 | `GET` | `/api/v1/runs/:id` | One stored run |
-| `GET` | `/api/v1/runs/:id/compare?to=<runId>` | Diff two runs of the same project |
+| `GET` | `/api/v1/runs/:id/compare?to=<runId>` | Diff two runs of the same project, with anomalies |
+| `GET` | `/api/v1/projects/:id/comparisons` | Saved comparison views for a project |
+| `POST` | `/api/v1/projects/:id/comparisons` | Pin a named base/compare pair |
+| `DELETE` | `/api/v1/projects/:id/comparisons/:comparisonId` | Remove a pinned comparison |
 | `GET` | `/api/v1/projects/:id/export?format=csv\|json\|geojson` | Download the latest brief |
 | `GET` | `/api/v1/runs/:id/export?format=csv\|json\|geojson` | Download one stored run |
 | `GET` | `/api/v1/runs/:id/brief` | Printable HTML brief for one run |
@@ -225,9 +233,10 @@ the real middleware stack without binding a port.
 
 ## Testing
 
-51 tests cover the deterministic engine, validation, error handling, workspace
-persistence, project editing, run comparison, per-run and GeoJSON exports,
-league envelopes, and every public endpoint:
+80 tests cover the deterministic engine, validation, error handling, workspace
+persistence, project editing, run comparison and anomaly detection, pinned
+comparison views, scenario links, per-run and GeoJSON exports, league
+envelopes, and every public endpoint:
 
 ```bash
 npm test

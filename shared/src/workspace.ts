@@ -111,6 +111,40 @@ export const runInputSchema = z.object({
   note: z.string().trim().max(280).optional()
 });
 
+/* -------------------------------------------------------------------------- */
+/* Scenario links                                                             */
+/* -------------------------------------------------------------------------- */
+
+export const scenarioLinkInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  config: projectConfigSchema
+});
+
+export type ScenarioLinkInput = z.infer<typeof scenarioLinkInputSchema>;
+
+export const scenarioLinkPayloadSchema = z.object({
+  format: z.literal('chronos-scenario/1'),
+  name: z.string().min(1).max(120),
+  config: projectConfigSchema,
+  summary: z.string().min(1),
+  createdAt: z.string()
+});
+
+export type ScenarioLinkPayload = z.infer<typeof scenarioLinkPayloadSchema>;
+
+/** One human-readable line describing exactly what a scenario link will run. */
+export function summarizeProjectConfig(name: string, config: ProjectConfig): string {
+  const layer = config.layer.replace(/_/g, ' ');
+  const window = `${config.startDate} → ${config.endDate}`;
+  const bbox = config.bbox
+    ? `bbox ${config.bbox.west}..${config.bbox.east} lon / ${config.bbox.south}..${config.bbox.north} lat`
+    : 'global extent';
+  const types = config.changeTypes?.length ? `, types ${config.changeTypes.join(', ')}` : '';
+  return `${name}: ${layer} from ${window}, ${config.algorithm.toUpperCase()} at ${Math.round(
+    config.confidenceThreshold * 100
+  )}% confidence, min ${config.minAreaHa} ha${types}, ${bbox}.`;
+}
+
 export const workspaceProjectSchema = z.object({
   id: z.string(),
   kind: z.enum(LEAGUE_KINDS),
@@ -166,6 +200,29 @@ export const runComparisonTypeDeltaSchema = z.object({
   deltaAreaHa: z.number()
 });
 
+export const COMPARISON_ANOMALY_KINDS = [
+  'new_type',
+  'vanished_type',
+  'area_spike',
+  'area_drop',
+  'confidence_shift'
+] as const;
+
+/**
+ * A flagged difference between two runs. Anomalies are the "look here first"
+ * layer on top of the raw diff: a change type that appeared or vanished, an
+ * area that moved by more than half, or a shift in the high-confidence share.
+ */
+export const comparisonAnomalySchema = z.object({
+  kind: z.enum(COMPARISON_ANOMALY_KINDS),
+  severity: z.enum(['info', 'watch', 'alert']),
+  type: z.string().nullable(),
+  title: z.string().min(1),
+  detail: z.string().min(1)
+});
+
+export type ComparisonAnomaly = z.infer<typeof comparisonAnomalySchema>;
+
 /**
  * A stored-run diff. `delta` is always `compare - base`, so a positive number
  * means the later run found more changes or area than the earlier one.
@@ -182,16 +239,43 @@ export const runComparisonSchema = z.object({
     mediumConfidence: z.number().int(),
     highConfidence: z.number().int()
   }),
-  byType: z.array(runComparisonTypeDeltaSchema)
+  byType: z.array(runComparisonTypeDeltaSchema),
+  anomalies: z.array(comparisonAnomalySchema)
 });
 
 export type RunComparisonSide = z.infer<typeof runComparisonSideSchema>;
 export type RunComparisonTypeDelta = z.infer<typeof runComparisonTypeDeltaSchema>;
 export type RunComparison = z.infer<typeof runComparisonSchema>;
 
+/* -------------------------------------------------------------------------- */
+/* Saved comparison views                                                     */
+/* -------------------------------------------------------------------------- */
+
+export const savedComparisonInputSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  baseRunId: z.string().min(1),
+  compareRunId: z.string().min(1),
+  note: z.string().trim().max(280).optional()
+});
+
+export type SavedComparisonInput = z.infer<typeof savedComparisonInputSchema>;
+
+export const savedComparisonSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  name: z.string(),
+  baseRunId: z.string(),
+  compareRunId: z.string(),
+  note: z.string().nullable(),
+  createdAt: z.string()
+});
+
+export type SavedComparison = z.infer<typeof savedComparisonSchema>;
+
 export const workspaceSnapshotSchema = z.object({
   projects: z.array(workspaceProjectSchema),
   runs: z.array(changeBriefRunSchema),
+  comparisons: z.array(savedComparisonSchema),
   sources: z.array(sourceStatusSchema)
 });
 

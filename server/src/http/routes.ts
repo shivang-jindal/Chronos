@@ -4,21 +4,26 @@ import {
   aiChatRequestSchema,
   changeDetectionRequestSchema,
   forecastingRequestSchema,
+  scenarioLinkInputSchema,
   scenarioRequestSchema,
   shareLinkPayloadSchema,
+  summarizeProjectConfig,
   TEMPORAL_LAYERS,
   TEMPORAL_RESOLUTIONS,
   VISUALIZATION_STYLES,
   EXPORT_FORMATS,
   CHANGE_TYPES,
   FORECASTING_MODELS,
-  SCENARIO_TYPES
+  SCENARIO_TYPES,
+  type ScenarioLinkInput
 } from '@chronos/shared';
 
 import { asyncHandler, validateBody } from './middleware.js';
 import {
+  decodeScenarioLink,
   decodeShareLink,
   detectChanges,
+  encodeScenarioLink,
   encodeShareLink,
   evaluateScenario,
   forecast,
@@ -107,6 +112,36 @@ apiRouter.get('/v1/share-links/:token', (req, res, next) => {
     const error = new Error('Share link is not valid') as Error & { statusCode: number; code: string };
     error.statusCode = 400;
     error.code = 'INVALID_SHARE_LINK';
+    next(error);
+  }
+});
+
+/**
+ * Scenario links carry a full change-detection configuration and the
+ * human-readable summary of exactly what it will run. They are public: the
+ * configuration is in the URL anyway, and the page needs no account to open it.
+ */
+apiRouter.post(
+  '/v1/scenario-links',
+  validateBody(scenarioLinkInputSchema),
+  asyncHandler(async (req, res) => {
+    const input = req.body as ScenarioLinkInput;
+    const token = encodeScenarioLink(input);
+    res.status(201).json({
+      token,
+      summary: summarizeProjectConfig(input.name, input.config),
+      path: `/change-detection?scenario=${token}`
+    });
+  })
+);
+
+apiRouter.get('/v1/scenario-links/:token', (req, res, next) => {
+  try {
+    res.json({ payload: decodeScenarioLink(req.params.token ?? '') });
+  } catch {
+    const error = new Error('Scenario link is not valid') as Error & { statusCode: number; code: string };
+    error.statusCode = 400;
+    error.code = 'INVALID_SCENARIO_LINK';
     next(error);
   }
 });

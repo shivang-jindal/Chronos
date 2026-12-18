@@ -17,6 +17,7 @@ import {
   runComparisonSchema,
   type ChangeBriefResult,
   type ChangeBriefRun,
+  type ComparisonAnomaly,
   type ProjectConfig,
   type RunComparison
 } from '@chronos/shared';
@@ -138,6 +139,91 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+const ANOMALY_RANK: Record<ComparisonAnomaly['severity'], number> = { alert: 0, watch: 1, info: 2 };
+
+function ha(value: number): string {
+  return `${Math.round(value).toLocaleString('en-US')} ha`;
+}
+
+/**
+ * The "look here first" layer of a diff: types that appeared or vanished,
+ * areas that moved by half their base, and a shift in the high-confidence
+ * share. Thresholds are deliberately coarse so the list stays short enough to
+ * read, and every anomaly explains the numbers behind it.
+ */
+function buildAnomalies(
+  byType: RunComparison['byType'],
+  base: ChangeBriefRun,
+  compare: ChangeBriefRun
+): ComparisonAnomaly[] {
+  const anomalies: ComparisonAnomaly[] = [];
+
+  for (const row of byType) {
+    const label = row.type.replace(/_/g, ' ');
+    if (row.baseCount === 0 && row.compareCount > 0) {
+      anomalies.push({
+        kind: 'new_type',
+        severity: 'alert',
+        type: row.type,
+        title: `New change type: ${label}`,
+        detail: `${row.compareCount} event${row.compareCount === 1 ? '' : 's'} (${ha(row.compareAreaHa)}) in the compare run; absent from the base run.`
+      });
+      continue;
+    }
+    if (row.baseCount > 0 && row.compareCount === 0) {
+      anomalies.push({
+        kind: 'vanished_type',
+        severity: 'alert',
+        type: row.type,
+        title: `Change type vanished: ${label}`,
+        detail: `${row.baseCount} event${row.baseCount === 1 ? '' : 's'} (${ha(row.baseAreaHa)}) in the base run; none in the compare run.`
+      });
+      continue;
+    }
+    if (row.baseAreaHa > 0) {
+      const ratio = (row.compareAreaHa - row.baseAreaHa) / row.baseAreaHa;
+      if (ratio >= 0.5) {
+        anomalies.push({
+          kind: 'area_spike',
+          severity: 'watch',
+          type: row.type,
+          title: `Area up ${Math.round(ratio * 100)}%: ${label}`,
+          detail: `${ha(row.baseAreaHa)} → ${ha(row.compareAreaHa)} between the base and compare runs.`
+        });
+      } else if (ratio <= -0.5) {
+        anomalies.push({
+          kind: 'area_drop',
+          severity: 'watch',
+          type: row.type,
+          title: `Area down ${Math.round(Math.abs(ratio) * 100)}%: ${label}`,
+          detail: `${ha(row.baseAreaHa)} → ${ha(row.compareAreaHa)} between the base and compare runs.`
+        });
+      }
+    }
+  }
+
+  const confidenceTotal = (run: ChangeBriefRun) =>
+    run.output.confidence.low + run.output.confidence.medium + run.output.confidence.high;
+  const baseTotal = confidenceTotal(base);
+  const compareTotal = confidenceTotal(compare);
+  const baseShare = baseTotal > 0 ? base.output.confidence.high / baseTotal : 0;
+  const compareShare = compareTotal > 0 ? compare.output.confidence.high / compareTotal : 0;
+  const shift = compareShare - baseShare;
+  if (Math.abs(shift) >= 0.1) {
+    anomalies.push({
+      kind: 'confidence_shift',
+      severity: 'watch',
+      type: null,
+      title: `High-confidence share ${shift > 0 ? 'up' : 'down'} ${Math.round(Math.abs(shift) * 100)} points`,
+      detail: `${Math.round(baseShare * 100)}% → ${Math.round(compareShare * 100)}% of changes at high confidence.`
+    });
+  }
+
+  return anomalies
+    .sort((a, b) => ANOMALY_RANK[a.severity] - ANOMALY_RANK[b.severity] || a.title.localeCompare(b.title))
+    .slice(0, 8);
+}
+
 function comparisonSide(run: ChangeBriefRun) {
   return {
     id: run.id,
@@ -199,6 +285,7 @@ export function compareBriefs(
       mediumConfidence: compare.output.confidence.medium - base.output.confidence.medium,
       highConfidence: compare.output.confidence.high - base.output.confidence.high
     },
-    byType
+    byType,
+    anomalies: buildAnomalies(byType, base, compare)
   });
 }

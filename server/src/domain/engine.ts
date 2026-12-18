@@ -12,10 +12,13 @@ import { randomUUID } from 'node:crypto';
 import {
   CHANGE_TYPES,
   TEMPORAL_LAYERS,
+  summarizeProjectConfig,
   type ChangeDetectionRequest,
   type ChangeDetectionResult,
   type ForecastingRequest,
   type ForecastingResult,
+  type ScenarioLinkInput,
+  type ScenarioLinkPayload,
   type ScenarioRequest,
   type ScenarioResult,
   type ShareLinkPayload,
@@ -23,6 +26,8 @@ import {
   type AIChatResponse,
   changeDetectionResultSchema,
   forecastingResultSchema,
+  scenarioLinkInputSchema,
+  scenarioLinkPayloadSchema,
   scenarioResultSchema,
   shareLinkPayloadSchema,
   aiChatResponseSchema
@@ -233,6 +238,25 @@ export function encodeShareLink(payload: ShareLinkPayload): string {
 export function decodeShareLink(token: string): ShareLinkPayload {
   const json = Buffer.from(token, 'base64url').toString('utf8');
   return shareLinkPayloadSchema.parse(JSON.parse(json));
+}
+
+/** Encode a scenario configuration plus its human-readable summary. */
+export function encodeScenarioLink(input: ScenarioLinkInput): string {
+  const validated = scenarioLinkInputSchema.parse(input);
+  const payload: ScenarioLinkPayload = {
+    format: 'chronos-scenario/1',
+    name: validated.name,
+    config: validated.config,
+    summary: summarizeProjectConfig(validated.name, validated.config),
+    createdAt: new Date().toISOString()
+  };
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+/** Decode a scenario token, throwing a ZodError when the payload is invalid. */
+export function decodeScenarioLink(token: string): ScenarioLinkPayload {
+  const json = Buffer.from(token, 'base64url').toString('utf8');
+  return scenarioLinkPayloadSchema.parse(JSON.parse(json));
 }
 
 interface ChatRule {

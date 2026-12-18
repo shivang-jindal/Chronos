@@ -2,6 +2,7 @@
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   Briefcase,
   Clock,
@@ -156,6 +157,8 @@ export function WorkbenchPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [compareBaseId, setCompareBaseId] = useState<string | null>(null);
   const [compareTargetId, setCompareTargetId] = useState<string | null>(null);
+  const [comparisonName, setComparisonName] = useState('');
+  const [comparisonNote, setComparisonNote] = useState('');
   const [attempted, setAttempted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -173,6 +176,38 @@ export function WorkbenchPage() {
   });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['workspace'] });
+
+  const savedComparisons = useMemo(
+    () => (snapshot.data?.comparisons ?? []).filter((item) => item.projectId === selected?.id),
+    [snapshot.data, selected?.id]
+  );
+
+  const saveComparison = useMutation({
+    mutationFn: () =>
+      workspaceApi.saveComparison(selected?.id ?? '', {
+        name: comparisonName.trim(),
+        baseRunId: compareBase ?? '',
+        compareRunId: compareTarget ?? '',
+        note: comparisonNote.trim() || undefined
+      }),
+    onSuccess: async (saved) => {
+      await invalidate();
+      setComparisonName('');
+      setComparisonNote('');
+      addToast({ type: 'success', title: 'Comparison pinned', message: saved.name });
+    },
+    onError: (error) => addToast({ type: 'error', title: 'Could not pin comparison', message: error.message })
+  });
+
+  const removeComparison = useMutation({
+    mutationFn: (comparisonId: string) =>
+      workspaceApi.deleteComparison(selected?.id ?? '', comparisonId),
+    onSuccess: async () => {
+      await invalidate();
+      addToast({ type: 'success', title: 'Pinned comparison removed' });
+    },
+    onError: (error) => addToast({ type: 'error', title: 'Could not remove comparison', message: error.message })
+  });
 
   const bboxForSelection = (): BBox => (area === 'custom' ? customBbox : AREAS[area].bbox);
 
@@ -960,6 +995,41 @@ export function WorkbenchPage() {
                           ))}
                         </div>
 
+                        {comparison.data.anomalies.length > 0 ? (
+                          <div className="mt-4 rounded-xl border border-warning/30 bg-warning/5 p-3">
+                            <h4 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-warning">
+                              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                              Anomalies worth reading first
+                            </h4>
+                            <ul className="mt-2 space-y-1.5">
+                              {comparison.data.anomalies.map((anomaly, index) => (
+                                <li
+                                  key={`${anomaly.kind}-${anomaly.type ?? 'all'}-${index}`}
+                                  className="flex flex-wrap items-baseline gap-2 text-sm"
+                                >
+                                  <span
+                                    className={`chip capitalize ${
+                                      anomaly.severity === 'alert'
+                                        ? 'border-danger/30 bg-danger/10 text-danger'
+                                        : anomaly.severity === 'watch'
+                                          ? 'border-warning/30 bg-warning/10 text-warning'
+                                          : 'border-info/30 bg-info/10 text-info'
+                                    }`}
+                                  >
+                                    {anomaly.severity}
+                                  </span>
+                                  <span className="font-semibold text-ink">{anomaly.title}</span>
+                                  <span className="text-xs text-ink-muted">{anomaly.detail}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : (
+                          <p className="mt-4 text-xs text-ink-faint">
+                            No anomalies: the two runs agree within the coarse thresholds.
+                          </p>
+                        )}
+
                         <div className="mt-4 overflow-x-auto">
                           <table className="w-full text-sm">
                             <thead>
@@ -998,6 +1068,83 @@ export function WorkbenchPage() {
                         </p>
                       </>
                     ) : null}
+
+                    <div className="mt-5 rounded-xl border border-line bg-surface-sunken/40 p-3">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+                        Pinned comparison views
+                      </h4>
+                      {savedComparisons.length === 0 ? (
+                        <p className="mt-1 text-xs text-ink-muted">
+                          Pin a base/compare pair to return to this exact diff later.
+                        </p>
+                      ) : (
+                        <ul className="mt-2 space-y-1.5">
+                          {savedComparisons.map((item) => (
+                            <li
+                              key={item.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate text-sm text-ink">{item.name}</p>
+                                <p className="text-xs text-ink-faint">
+                                  {item.note ?? 'No note'} · pinned {formatDate(item.createdAt)}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost px-2 py-1 text-xs"
+                                  onClick={() => {
+                                    setCompareBaseId(item.baseRunId);
+                                    setCompareTargetId(item.compareRunId);
+                                  }}
+                                >
+                                  Load
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost px-2 py-1 text-danger"
+                                  aria-label={`Delete pinned comparison ${item.name}`}
+                                  disabled={removeComparison.isPending}
+                                  onClick={() => removeComparison.mutate(item.id)}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                        <input
+                          className="input"
+                          placeholder="Name this comparison"
+                          aria-label="Comparison name"
+                          value={comparisonName}
+                          maxLength={80}
+                          onChange={(event) => setComparisonName(event.target.value)}
+                        />
+                        <input
+                          className="input"
+                          placeholder="Optional note"
+                          aria-label="Comparison note"
+                          value={comparisonNote}
+                          maxLength={280}
+                          onChange={(event) => setComparisonNote(event.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="btn justify-center"
+                          disabled={!canCompare || !comparisonName.trim() || saveComparison.isPending}
+                          title={!canCompare ? 'Pick two different runs first' : undefined}
+                          onClick={() => saveComparison.mutate()}
+                        >
+                          <Save className="h-4 w-4" aria-hidden="true" />
+                          {saveComparison.isPending ? 'Pinning…' : 'Pin'}
+                        </button>
+                      </div>
+                    </div>
                   </article>
                 )}
 

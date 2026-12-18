@@ -9,12 +9,14 @@ import {
   projectInputSchema,
   projectPatchSchema,
   runInputSchema,
+  savedComparisonInputSchema,
   toEnvelope,
   workspaceProjectSchema,
   workspaceSnapshotSchema,
   type ChangeBriefResult,
   type ChangeBriefRun,
   type ProjectConfig,
+  type SavedComparisonInput,
   type SourceStatus
 } from '@chronos/shared';
 
@@ -304,11 +306,16 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
     '/v1/workspace',
     asyncHandler(async (req, res) => {
       const owner = req.principal!.user.id;
-      const [projects, runs] = await Promise.all([store.listProjects(owner), store.listRuns(undefined, owner)]);
+      const [projects, runs, comparisons] = await Promise.all([
+        store.listProjects(owner),
+        store.listRuns(undefined, owner),
+        store.listAllComparisons(owner)
+      ]);
       res.json(
         workspaceSnapshotSchema.parse({
           projects,
           runs,
+          comparisons,
           sources: [sourceStatus(registry)]
         })
       );
@@ -440,6 +447,49 @@ export function createWorkspaceRouter({ store, registry }: WorkspaceDependencies
           project.name
         )
       );
+    })
+  );
+
+  /**
+   * Saved comparison views: a named base/compare pair pinned to its project,
+   * so an analyst can return to the same diff instead of re-picking runs.
+   */
+  router.get(
+    '/v1/projects/:id/comparisons',
+    asyncHandler(async (req, res) => {
+      const project = await store.getProject(req.params.id ?? '', req.principal!.user.id);
+      if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
+      res.json({ comparisons: await store.listComparisons(project.id, req.principal!.user.id) });
+    })
+  );
+
+  router.post(
+    '/v1/projects/:id/comparisons',
+    validateBody(savedComparisonInputSchema),
+    asyncHandler(async (req, res) => {
+      const project = await store.getProject(req.params.id ?? '', req.principal!.user.id);
+      if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
+      const comparison = await store.createComparison(
+        project.id,
+        req.body as SavedComparisonInput,
+        req.principal!.user.id
+      );
+      res.status(201).json(comparison);
+    })
+  );
+
+  router.delete(
+    '/v1/projects/:id/comparisons/:comparisonId',
+    asyncHandler(async (req, res) => {
+      const project = await store.getProject(req.params.id ?? '', req.principal!.user.id);
+      if (!project) throw failure('Project not found', 404, 'NOT_FOUND');
+      const removed = await store.deleteComparison(
+        project.id,
+        req.params.comparisonId ?? '',
+        req.principal!.user.id
+      );
+      if (!removed) throw failure('Saved comparison not found', 404, 'NOT_FOUND');
+      res.status(204).end();
     })
   );
 

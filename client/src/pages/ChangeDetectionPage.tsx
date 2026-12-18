@@ -1,16 +1,18 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CHANGE_DETECTION_ALGORITHMS,
   CHANGE_TYPE_METADATA,
   CHANGE_TYPES,
   TEMPORAL_LAYERS,
   type ChangeDetectionResult,
-  type ChangeType
+  type ChangeType,
+  type ScenarioLinkPayload
 } from '@chronos/shared';
-import { Download, Loader2, Play, Save, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Download, Loader2, Play, Save, Share2, SlidersHorizontal, Sparkles } from 'lucide-react';
 
 import { useToast } from '../components/Toast';
+import { copyText } from '../lib/clipboard';
 import { workspaceApi } from '../lib/workspace';
 
 const DEFAULT_BBOX = { west: -180, south: -60, east: 180, north: 80 };
@@ -50,7 +52,12 @@ function downloadGeoJson(result: ChangeDetectionResult): void {
 export function ChangeDetectionPage() {
   const { addToast } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
+  const [bbox, setBbox] = useState(DEFAULT_BBOX);
+  const [sharedScenario, setSharedScenario] = useState<ScenarioLinkPayload | null>(null);
+  const [loadingScenario, setLoadingScenario] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [params, setParams] = useState({
     layer: 'landsat_annual' as (typeof TEMPORAL_LAYERS)[number],
     startDate: '2020-01-01',
@@ -63,6 +70,89 @@ export function ChangeDetectionPage() {
   const [running, setRunning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [results, setResults] = useState<ChangeDetectionResult | null>(null);
+
+  // A scenario link carries the full configuration; show its summary and let
+  // the analyst decide before it replaces the form.
+  useEffect(() => {
+    const token = searchParams.get('scenario');
+    if (!token) return;
+    let cancelled = false;
+    setLoadingScenario(true);
+    fetch(`/api/v1/scenario-links/${encodeURIComponent(token)}`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error('The scenario link is invalid or expired.');
+        return (await response.json()) as { payload: ScenarioLinkPayload };
+      })
+      .then(({ payload }) => {
+        if (!cancelled) setSharedScenario(payload);
+      })
+      .catch((error: Error) => {
+        if (!cancelled) {
+          addToast({ type: 'error', title: 'Could not open scenario link', message: error.message });
+          setSearchParams({}, { replace: true });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingScenario(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, setSearchParams, addToast]);
+
+  const loadScenario = () => {
+    if (!sharedScenario) return;
+    const { config } = sharedScenario;
+    setParams({
+      layer: config.layer,
+      startDate: config.startDate,
+      endDate: config.endDate,
+      algorithm: config.algorithm,
+      changeTypes: config.changeTypes ?? [],
+      confidenceThreshold: config.confidenceThreshold,
+      minAreaHa: config.minAreaHa
+    });
+    if (config.bbox) setBbox(config.bbox);
+    addToast({ type: 'success', title: 'Scenario loaded', message: sharedScenario.summary });
+    setSharedScenario(null);
+    setSearchParams({}, { replace: true });
+  };
+
+  const shareScenario = async () => {
+    setSharing(true);
+    try {
+      const response = await fetch('/api/v1/scenario-links', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: `${titleCase(params.layer)} ${params.startDate.slice(0, 4)}–${params.endDate.slice(0, 4)}`,
+          config: {
+            ...params,
+            bbox,
+            changeTypes: params.changeTypes.length > 0 ? params.changeTypes : undefined,
+            outputFormat: 'geojson'
+          }
+        })
+      });
+      if (!response.ok) throw new Error('The server rejected the scenario configuration.');
+      const data = (await response.json()) as { token: string; summary: string };
+      const url = `${window.location.origin}/change-detection?scenario=${encodeURIComponent(data.token)}`;
+      const copied = await copyText(url);
+      addToast({
+        type: copied ? 'success' : 'info',
+        title: copied ? 'Scenario link copied' : 'Scenario link created',
+        message: copied ? data.summary : url
+      });
+    } catch (error) {
+      addToast({
+        type: 'error',
+        title: 'Could not share scenario',
+        message: error instanceof Error ? error.message : 'Unexpected error'
+      });
+    } finally {
+      setSharing(false);
+    }
+  };
 
   const toggleType = (type: ChangeType) => {
     setParams((current) => ({
@@ -81,7 +171,7 @@ export function ChangeDetectionPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...params,
-          bbox: DEFAULT_BBOX,
+          bbox,
           changeTypes: params.changeTypes.length > 0 ? params.changeTypes : undefined,
           outputFormat: 'geojson'
         })
@@ -112,7 +202,7 @@ export function ChangeDetectionPage() {
         name: `${titleCase(params.layer)} ${params.startDate.slice(0, 4)}–${params.endDate.slice(0, 4)}`,
         config: {
           ...params,
-          bbox: DEFAULT_BBOX,
+          bbox,
           changeTypes: params.changeTypes.length > 0 ? params.changeTypes : undefined,
           outputFormat: 'geojson'
         }
@@ -146,6 +236,44 @@ export function ChangeDetectionPage() {
             change. For real satellite metadata, use <span className="text-ink">Scenes</span>.
           </p>
         </header>
+
+        {loadingScenario ? (
+          <div className="mb-4 flex items-center gap-2 rounded-xl border border-line bg-surface/60 px-4 py-2.5 text-sm text-ink-muted">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            Reading the shared scenario…
+          </div>
+        ) : null}
+
+        {sharedScenario ? (
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-brand-500/40 bg-brand-500/5 p-4">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand-300">Shared scenario</p>
+              <p className="mt-1 text-sm font-semibold text-ink">{sharedScenario.name}</p>
+              <p className="mt-0.5 max-w-3xl text-xs text-ink-muted">{sharedScenario.summary}</p>
+              <p className="mt-1 text-xs text-ink-faint">
+                Created {new Date(sharedScenario.createdAt).toLocaleString()} · bbox{' '}
+                {sharedScenario.config.bbox
+                  ? `${sharedScenario.config.bbox.west}, ${sharedScenario.config.bbox.south} → ${sharedScenario.config.bbox.east}, ${sharedScenario.config.bbox.north}`
+                  : 'global'}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn btn-primary" onClick={loadScenario}>
+                Load parameters
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setSharedScenario(null);
+                  setSearchParams({}, { replace: true });
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <div className="grid gap-5 lg:grid-cols-[340px_minmax(0,1fr)]">
           <section className="card h-fit p-4">
@@ -243,6 +371,10 @@ export function ChangeDetectionPage() {
                 <p className="mt-1.5 text-xs text-ink-faint">None selected means every change type.</p>
               </fieldset>
 
+              <p className="rounded-lg border border-line bg-surface-sunken/50 px-2.5 py-1.5 font-mono text-3xs text-ink-faint">
+                bbox {bbox.west}, {bbox.south} → {bbox.east}, {bbox.north}
+              </p>
+
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="label" htmlFor="detect-confidence">
@@ -300,6 +432,21 @@ export function ChangeDetectionPage() {
                   <Save className="h-4 w-4" aria-hidden="true" />
                 )}
                 Save project &amp; run brief
+              </button>
+
+              <button
+                type="button"
+                onClick={shareScenario}
+                disabled={sharing}
+                className="btn btn-ghost w-full justify-center"
+                title="Copy a URL that restores this exact configuration"
+              >
+                {sharing ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                )}
+                Share scenario link
               </button>
             </div>
           </section>

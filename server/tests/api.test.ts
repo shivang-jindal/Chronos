@@ -125,6 +125,48 @@ describe('share links', () => {
   });
 });
 
+describe('scenario links', () => {
+  const input = {
+    name: 'Amazon frontier watch',
+    config: {
+      layer: 'landsat_annual',
+      startDate: '2020-01-01',
+      endDate: '2024-12-31',
+      bbox: { west: -73, south: -16, east: -45, north: 5 },
+      algorithm: 'ccdc',
+      confidenceThreshold: 0.6,
+      minAreaHa: 0.5,
+      outputFormat: 'geojson'
+    }
+  };
+
+  it('creates a scenario link with a human-readable summary', async () => {
+    const created = await request(app).post('/api/v1/scenario-links').send(input).expect(201);
+    expect(created.body.token).toBeTruthy();
+    expect(created.body.summary).toContain('Amazon frontier watch');
+    expect(created.body.summary).toContain('2020-01-01');
+    expect(created.body.summary).toContain('CCDC');
+    expect(created.body.summary).toContain('60% confidence');
+    expect(created.body.path).toContain('scenario=');
+
+    const fetched = await request(app).get(`/api/v1/scenario-links/${created.body.token}`).expect(200);
+    expect(fetched.body.payload.format).toBe('chronos-scenario/1');
+    expect(fetched.body.payload.name).toBe(input.name);
+    expect(fetched.body.payload.config.bbox).toEqual(input.config.bbox);
+    expect(fetched.body.payload.summary).toBe(created.body.summary);
+  });
+
+  it('rejects malformed configurations and tokens', async () => {
+    await request(app)
+      .post('/api/v1/scenario-links')
+      .send({ name: 'x', config: { ...input.config, startDate: 'nope' } })
+      .expect(400);
+
+    const response = await request(app).get('/api/v1/scenario-links/broken-token').expect(400);
+    expect(response.body.error.code).toBe('INVALID_SCENARIO_LINK');
+  });
+});
+
 describe('AI assistant', () => {
   it('answers with actions', async () => {
     const response = await request(app)

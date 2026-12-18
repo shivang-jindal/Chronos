@@ -2,6 +2,8 @@ import type {
   ChangeBriefRun,
   LeagueEnvelope,
   RunComparison,
+  SavedComparison,
+  SavedComparisonInput,
   SourceStatus,
   WorkspaceProject,
   WorkspaceSnapshot
@@ -50,6 +52,15 @@ export const workspaceApi = {
 
   compareRuns: (id: string, to: string) =>
     request<RunComparison>(`/api/v1/runs/${id}/compare?to=${encodeURIComponent(to)}`),
+
+  saveComparison: (projectId: string, body: SavedComparisonInput) =>
+    request<SavedComparison>(`/api/v1/projects/${projectId}/comparisons`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+
+  deleteComparison: (projectId: string, comparisonId: string) =>
+    request<void>(`/api/v1/projects/${projectId}/comparisons/${comparisonId}`, { method: 'DELETE' }),
 
   envelope: (id: string) => request<LeagueEnvelope>(`/api/v1/projects/${id}/envelope`),
 

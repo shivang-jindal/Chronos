@@ -113,5 +113,25 @@ describe('compareBriefs', () => {
       highConfidence: 0
     });
     expect(result.byType.every((row) => row.deltaCount === 0 && row.deltaAreaHa === 0)).toBe(true);
+    expect(result.anomalies).toEqual([]);
+  });
+
+  it('flags anomalies between materially different runs', () => {
+    const result = compareBriefs(base, compare, 'Amazon frontier watch');
+
+    expect(result.anomalies.length).toBeGreaterThan(0);
+    for (const anomaly of result.anomalies) {
+      expect(['info', 'watch', 'alert']).toContain(anomaly.severity);
+      expect(anomaly.title.length).toBeGreaterThan(0);
+      expect(anomaly.detail.length).toBeGreaterThan(0);
+      expect(['new_type', 'vanished_type', 'area_spike', 'area_drop', 'confidence_shift']).toContain(
+        anomaly.kind
+      );
+    }
+    // Alerts sort before watches so the most important rows are read first.
+    const rank = { alert: 0, watch: 1, info: 2 } as const;
+    const ranks = result.anomalies.map((anomaly) => rank[anomaly.severity]);
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    expect(result.anomalies.length).toBeLessThanOrEqual(8);
   });
 });

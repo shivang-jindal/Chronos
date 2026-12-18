@@ -327,3 +327,76 @@ describe('project editing and run comparison', () => {
     await api().delete(`/api/v1/projects/${other.body.id}`).expect(204);
   });
 });
+
+describe('saved comparison views', () => {
+  let projectId = '';
+  let baseRunId = '';
+  let compareRunId = '';
+  let savedId = '';
+
+  it('creates a project with two runs', async () => {
+    const created = await api()
+      .post('/api/v1/projects')
+      .send({ ...projectBody, name: 'Pinned comparisons' })
+      .expect(201);
+    projectId = created.body.id;
+
+    const base = await api().post(`/api/v1/projects/${projectId}/runs`).send({ note: 'baseline' }).expect(201);
+    baseRunId = base.body.run.id;
+
+    await api()
+      .patch(`/api/v1/projects/${projectId}`)
+      .send({ config: { ...projectBody.config, confidenceThreshold: 0.85, minAreaHa: 2 } })
+      .expect(200);
+    const compare = await api().post(`/api/v1/projects/${projectId}/runs`).send({ note: 'tightened' }).expect(201);
+    compareRunId = compare.body.run.id;
+  });
+
+  it('pins a named comparison and lists it', async () => {
+    const created = await api()
+      .post(`/api/v1/projects/${projectId}/comparisons`)
+      .send({ name: 'Before vs after tightening', baseRunId, compareRunId, note: 'Watch the deforestation row.' })
+      .expect(201);
+    savedId = created.body.id;
+
+    expect(created.body.projectId).toBe(projectId);
+    expect(created.body.note).toBe('Watch the deforestation row.');
+
+    const listed = await api().get(`/api/v1/projects/${projectId}/comparisons`).expect(200);
+    expect(listed.body.comparisons).toHaveLength(1);
+    expect(listed.body.comparisons[0].name).toBe('Before vs after tightening');
+  });
+
+  it('rejects same-run, unknown-run, and invalid pins', async () => {
+    const same = await api()
+      .post(`/api/v1/projects/${projectId}/comparisons`)
+      .send({ name: 'Same run', baseRunId, compareRunId: baseRunId })
+      .expect(400);
+    expect(same.body.error.code).toBe('SAME_RUN');
+
+    await api()
+      .post(`/api/v1/projects/${projectId}/comparisons`)
+      .send({ name: '', baseRunId, compareRunId })
+      .expect(400);
+
+    await api()
+      .post(`/api/v1/projects/${projectId}/comparisons`)
+      .send({ name: 'Ghost run', baseRunId: 'nope', compareRunId })
+      .expect(404);
+  });
+
+  it('appears in the workspace snapshot', async () => {
+    const response = await api().get('/api/v1/workspace').expect(200);
+    expect(response.body.comparisons.some((item: { id: string }) => item.id === savedId)).toBe(true);
+  });
+
+  it('deletes a pinned comparison', async () => {
+    await api().delete(`/api/v1/projects/${projectId}/comparisons/${savedId}`).expect(204);
+    await api().delete(`/api/v1/projects/${projectId}/comparisons/${savedId}`).expect(404);
+
+    const listed = await api().get(`/api/v1/projects/${projectId}/comparisons`).expect(200);
+    expect(listed.body.comparisons).toHaveLength(0);
+
+    await api().delete(`/api/v1/projects/${projectId}`).expect(204);
+  });
+});

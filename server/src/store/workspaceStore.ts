@@ -39,10 +39,22 @@ export interface StoreRun<O> {
   output: O;
 }
 
+/** A pinned base/compare pair of runs, saved under a project with a name. */
+export interface StoreComparison {
+  id: string;
+  projectId: string;
+  name: string;
+  baseRunId: string;
+  compareRunId: string;
+  note: string | null;
+  createdAt: string;
+}
+
 interface Snapshot<C, O> {
   version: 1;
   projects: StoreProject<C>[];
   runs: StoreRun<O>[];
+  comparisons: StoreComparison[];
 }
 
 export interface ProjectSummary<C> extends StoreProject<C> {
@@ -54,9 +66,10 @@ export interface ProjectSummary<C> extends StoreProject<C> {
 const MAX_PROJECTS = 200;
 const MAX_RUNS_PER_PROJECT = 50;
 const MAX_RUNS = 2000;
+const MAX_COMPARISONS_PER_PROJECT = 100;
 
 function emptySnapshot<C, O>(): Snapshot<C, O> {
-  return { version: 1, projects: [], runs: [] };
+  return { version: 1, projects: [], runs: [], comparisons: [] };
 }
 
 export class WorkspaceStore<C, O> {
@@ -71,7 +84,13 @@ export class WorkspaceStore<C, O> {
       const raw = await readFile(this.file, 'utf8');
       const parsed = JSON.parse(raw) as Partial<Snapshot<C, O>>;
       if (!Array.isArray(parsed.projects) || !Array.isArray(parsed.runs)) return;
-      this.snapshot = { version: 1, projects: parsed.projects, runs: parsed.runs };
+      // `comparisons` arrived later; older workspace files simply lack it.
+      this.snapshot = {
+        version: 1,
+        projects: parsed.projects,
+        runs: parsed.runs,
+        comparisons: Array.isArray(parsed.comparisons) ? parsed.comparisons : []
+      };
     } catch {
       // A missing or corrupt file is treated as an empty workspace: the tool
       // stays usable instead of failing the whole API at boot.
@@ -155,6 +174,7 @@ export class WorkspaceStore<C, O> {
       const dropped = this.snapshot.projects.splice(MAX_PROJECTS);
       const droppedIds = new Set(dropped.map((item) => item.id));
       this.snapshot.runs = this.snapshot.runs.filter((run) => !droppedIds.has(run.projectId));
+      this.snapshot.comparisons = this.snapshot.comparisons.filter((item) => !droppedIds.has(item.projectId));
     }
 
     await this.persist();
@@ -183,6 +203,7 @@ export class WorkspaceStore<C, O> {
     if (!this.findProject(id, ownerId)) return false;
     this.snapshot.projects = this.snapshot.projects.filter((project) => project.id !== id);
     this.snapshot.runs = this.snapshot.runs.filter((run) => run.projectId !== id);
+    this.snapshot.comparisons = this.snapshot.comparisons.filter((item) => item.projectId !== id);
     await this.persist();
     return true;
   }
@@ -213,13 +234,22 @@ export class WorkspaceStore<C, O> {
     const record: StoreRun<O> = { id: randomUUID(), ...run };
     this.snapshot.runs.unshift(record);
 
+    const removed = new Set<string>();
     const forProject = this.snapshot.runs.filter((candidate) => candidate.projectId === run.projectId);
     if (forProject.length > MAX_RUNS_PER_PROJECT) {
-      const stale = new Set(forProject.slice(MAX_RUNS_PER_PROJECT).map((item) => item.id));
-      this.snapshot.runs = this.snapshot.runs.filter((candidate) => !stale.has(candidate.id));
+      const stale = forProject.slice(MAX_RUNS_PER_PROJECT);
+      for (const item of stale) removed.add(item.id);
+      this.snapshot.runs = this.snapshot.runs.filter((candidate) => !removed.has(candidate.id));
     }
     if (this.snapshot.runs.length > MAX_RUNS) {
+      for (const item of this.snapshot.runs.slice(MAX_RUNS)) removed.add(item.id);
       this.snapshot.runs = this.snapshot.runs.slice(0, MAX_RUNS);
+    }
+    if (removed.size > 0) {
+      // A pinned comparison whose runs were pruned would be a dead link.
+      this.snapshot.comparisons = this.snapshot.comparisons.filter(
+        (item) => !removed.has(item.baseRunId) && !removed.has(item.compareRunId)
+      );
     }
 
     const project = this.snapshot.projects.find((candidate) => candidate.id === run.projectId);
@@ -227,5 +257,84 @@ export class WorkspaceStore<C, O> {
 
     await this.persist();
     return record;
+  }
+
+  async listAllComparisons(ownerId?: string): Promise<StoreComparison[]> {
+    await this.ready();
+    const owned =
+      ownerId === undefined
+        ? null
+        : new Set(this.snapshot.projects.filter((project) => project.ownerId === ownerId).map((project) => project.id));
+    return this.snapshot.comparisons
+      .filter((item) => (owned ? owned.has(item.projectId) : true))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async listComparisons(projectId: string, ownerId?: string): Promise<StoreComparison[]> {
+    await this.ready();
+    if (!this.ownsProject(projectId, ownerId)) {
+      throw Object.assign(new Error('Project not found'), { statusCode: 404, code: 'NOT_FOUND' });
+    }
+    return this.snapshot.comparisons
+      .filter((item) => item.projectId === projectId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async createComparison(
+    projectId: string,
+    input: { name: string; baseRunId: string; compareRunId: string; note?: string },
+    ownerId?: string
+  ): Promise<StoreComparison> {
+    await this.ready();
+    if (!this.ownsProject(projectId, ownerId)) {
+      throw Object.assign(new Error('Project not found'), { statusCode: 404, code: 'NOT_FOUND' });
+    }
+    if (input.baseRunId === input.compareRunId) {
+      throw Object.assign(new Error('A comparison needs two different runs'), {
+        statusCode: 400,
+        code: 'SAME_RUN'
+      });
+    }
+    const inProject = (runId: string) =>
+      this.snapshot.runs.some((run) => run.id === runId && run.projectId === projectId);
+    if (!inProject(input.baseRunId) || !inProject(input.compareRunId)) {
+      throw Object.assign(new Error('Both runs must exist in this project'), {
+        statusCode: 404,
+        code: 'RUN_NOT_FOUND'
+      });
+    }
+    if (this.snapshot.comparisons.filter((item) => item.projectId === projectId).length >= MAX_COMPARISONS_PER_PROJECT) {
+      throw Object.assign(new Error('This project has reached its saved-comparison limit'), {
+        statusCode: 409,
+        code: 'COMPARISON_LIMIT_REACHED'
+      });
+    }
+
+    const record: StoreComparison = {
+      id: randomUUID(),
+      projectId,
+      name: input.name,
+      baseRunId: input.baseRunId,
+      compareRunId: input.compareRunId,
+      note: input.note ?? null,
+      createdAt: new Date().toISOString()
+    };
+    this.snapshot.comparisons.unshift(record);
+    await this.persist();
+    return record;
+  }
+
+  async deleteComparison(projectId: string, comparisonId: string, ownerId?: string): Promise<boolean> {
+    await this.ready();
+    if (!this.ownsProject(projectId, ownerId)) {
+      throw Object.assign(new Error('Project not found'), { statusCode: 404, code: 'NOT_FOUND' });
+    }
+    const index = this.snapshot.comparisons.findIndex(
+      (item) => item.id === comparisonId && item.projectId === projectId
+    );
+    if (index < 0) return false;
+    this.snapshot.comparisons.splice(index, 1);
+    await this.persist();
+    return true;
   }
 }

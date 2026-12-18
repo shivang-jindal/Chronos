@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Chronos design tokens.
  *
  * A deep-space temporal workbench: near-black surfaces, one cyan time-signal
@@ -92,6 +92,7 @@
   h2,
   h3,
   h4 {
+    font-family: var(--font-display);
     margin: 0;
     font-weight: 600;
     letter-spacing: -0.02em;

@@ -5,6 +5,8 @@ import {
   CHANGE_TYPES,
   DATA_LAYERS,
   TEMPORAL_LAYERS,
+  TEMPORAL_LAYER_COVERAGE,
+  isLayerAvailable,
   VISUALIZATION_STYLES,
   VISUALIZATION_STYLE_METADATA
 } from '@chronos/shared';
@@ -40,6 +42,7 @@ function LayerIcon({ layerId }: { layerId: string }) {
 
 export function LayerPanel({ isOpen, onClose }: LayerPanelProps) {
   const { layers, toggleLayer, setLayerOpacity, setLayerStyle } = useChronosStore();
+  const currentYear = useChronosStore((state) => state.temporal.currentYear);
   const [query, setQuery] = useState('');
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({
     'Temporal Layers': true,
@@ -146,8 +149,15 @@ export function LayerPanel({ isOpen, onClose }: LayerPanelProps) {
                       timeEnabled: true
                     };
                     const label = layerLabel(layerId);
+                    const coverage = (TEMPORAL_LAYERS as readonly string[]).includes(layerId)
+                      ? TEMPORAL_LAYER_COVERAGE[layerId as keyof typeof TEMPORAL_LAYER_COVERAGE]
+                      : null;
+                    const availableNow = coverage ? isLayerAvailable(layerId as keyof typeof TEMPORAL_LAYER_COVERAGE, currentYear) : true;
                     return (
-                      <li key={layerId} className="rounded-lg p-2 transition-colors hover:bg-white/5">
+                      <li
+                        key={layerId}
+                        className={`rounded-lg p-2 transition-colors hover:bg-white/5 ${availableNow ? '' : 'opacity-60'}`}
+                      >
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
@@ -163,6 +173,18 @@ export function LayerPanel({ isOpen, onClose }: LayerPanelProps) {
                             <LayerIcon layerId={layerId} />
                           </button>
                           <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{label}</span>
+                          {coverage ? (
+                            <span
+                              className={`shrink-0 rounded-full border px-1.5 py-0.5 text-2xs ${
+                                availableNow
+                                  ? 'border-line text-ink-faint'
+                                  : 'border-amber-400/30 bg-amber-400/10 text-amber-200'
+                              }`}
+                              title={coverage.note}
+                            >
+                              {availableNow ? `${coverage.start}+` : `no data in ${currentYear}`}
+                            </span>
+                          ) : null}
                           <span className="text-2xs capitalize text-ink-faint">{config.style}</span>
                         </div>
                         <div className="mt-1.5 flex items-center gap-2 pl-1">

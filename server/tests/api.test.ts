@@ -33,6 +33,16 @@ describe('service metadata', () => {
     expect(response.body.layers[0]).toEqual(expect.objectContaining({ id: expect.any(String), resolution: 'year' }));
   });
 
+  it('reports layer coverage for a year and rejects an out-of-window year', async () => {
+    const response = await request(app).get('/api/v1/layers/coverage?year=1990').expect(200);
+    expect(response.body.year).toBe(1990);
+    expect(response.body.layers).toHaveLength(14);
+    expect(response.body.availableCount).toBeLessThan(response.body.total);
+
+    await request(app).get('/api/v1/layers/coverage?year=1960').expect(400);
+    await request(app).get('/api/v1/layers/coverage').expect(400);
+  });
+
   it('exposes capabilities', async () => {
     const response = await request(app).get('/api/v1/capabilities').expect(200);
     expect(response.body.temporalLayers).toContain('landsat_annual');

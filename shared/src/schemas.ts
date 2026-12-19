@@ -26,7 +26,9 @@ import {
   TEMPORAL_RESOLUTIONS as TR,
   DATA_LAYERS as DL,
   TEMPORAL_LAYERS as TL,
-  CHANGE_TYPES as CT
+  CHANGE_TYPES as CT,
+  MIN_HISTORICAL_YEAR,
+  FORECAST_HORIZON
 } from './constants.js';
 
 // Re-export all constants for convenience
@@ -842,3 +844,33 @@ export const googleSignInSchema = z.object({
 });
 
 export type GoogleSignIn = z.infer<typeof googleSignInSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Temporal coverage                                                           */
+/* -------------------------------------------------------------------------- */
+
+export const coverageQuerySchema = z.object({
+  year: z.coerce.number().int().min(MIN_HISTORICAL_YEAR).max(FORECAST_HORIZON)
+});
+
+/** One layer's data window, and whether it covers the requested year. */
+export const layerCoverageSchema = z.object({
+  layer: temporalLayerSchema,
+  start: z.number().int(),
+  end: z.number().int().nullable(),
+  available: z.boolean(),
+  note: z.string()
+});
+
+export const timeCoverageSchema = z.object({
+  year: z.number().int(),
+  minYear: z.number().int(),
+  maxYear: z.number().int(),
+  availableCount: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  layers: z.array(layerCoverageSchema)
+});
+
+export type CoverageQuery = z.infer<typeof coverageQuerySchema>;
+export type LayerCoverage = z.infer<typeof layerCoverageSchema>;
+export type TimeCoverage = z.infer<typeof timeCoverageSchema>;

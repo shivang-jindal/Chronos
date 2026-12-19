@@ -45,7 +45,7 @@ Some sections below describe the original product vision and aspirational capabi
 1. **4D timeline** — scrub 1984 → 2050 at year, quarter, month, week, or day resolution.
 2. **Animation controls** — play, pause, reverse, and speed from 0.25× to 10×.
 3. **Comparison mode** — pin two years and compare them side by side.
-4. **Layer catalogue** — Landsat, Sentinel-2, Planet NICFI, night lights, urban extents, water, glaciers, coastlines, cropland, sea ice, fire, precipitation, temperature.
+4. **Layer catalogue** — Landsat, Sentinel-2, Planet NICFI, night lights, urban extents, water, glaciers, coastlines, cropland, sea ice, fire, precipitation, temperature. Each temporal layer carries its archive start year, so the layer panel marks layers with no data at the selected year instead of pretending pixels exist.
 5. **Visualization styles** — natural, false colour, NDVI/EVI/SAVI, NDWI/MNDWI, NDBI, NBR/dNBR, NDSI, thermal, night lights, and false-colour composites.
 6. **Opacity and per-layer toggles** — build a custom stack without losing state.
 7. **Shareable views** — encode camera, time, and layers into a URL-safe token.
@@ -164,6 +164,7 @@ All endpoints are under `/api/v1` and validate input with Zod.
 | `GET` | `/api/v1/version` | Service name and API version |
 | `GET` | `/api/v1/capabilities` | Layers, styles, formats, models |
 | `GET` | `/api/v1/layers` | Temporal layer catalogue |
+| `GET` | `/api/v1/layers/coverage?year=YYYY` | Which layers have data in that year (1984–2050) |
 | `POST` | `/api/v1/change-detection` | Run a change-detection analysis |
 | `POST` | `/api/v1/forecasting` | Generate a horizon forecast |
 | `POST` | `/api/v1/scenarios` | Evaluate a policy scenario |

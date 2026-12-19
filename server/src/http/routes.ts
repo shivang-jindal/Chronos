@@ -8,6 +8,7 @@ import {
   scenarioRequestSchema,
   shareLinkPayloadSchema,
   summarizeProjectConfig,
+  coverageQuerySchema,
   TEMPORAL_LAYERS,
   TEMPORAL_RESOLUTIONS,
   VISUALIZATION_STYLES,
@@ -27,7 +28,8 @@ import {
   encodeShareLink,
   evaluateScenario,
   forecast,
-  respondToChat
+  respondToChat,
+  timeCoverage
 } from '../domain/engine.js';
 import { searchScenes } from '../providers/stac.js';
 
@@ -57,6 +59,16 @@ apiRouter.get('/v1/layers', (_req, res) => {
       resolution: id.endsWith('_monthly') ? 'month' : 'year'
     }))
   });
+});
+
+/** Which layers have data in a given year of the 1984-2050 time-travel window. */
+apiRouter.get('/v1/layers/coverage', (req, res, next) => {
+  const parsed = coverageQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    next(parsed.error);
+    return;
+  }
+  res.json(timeCoverage(parsed.data.year));
 });
 
 const sceneSearchInput = z.object({ collection: z.enum(['landsat-c2-l2', 'sentinel-2-l2a']), bbox: z.array(z.number()).length(4), datetime: z.string().regex(/^\d{4}-\d{2}-\d{2}T00:00:00Z\/\d{4}-\d{2}-\d{2}T23:59:59Z$/), limit: z.number().int().min(1).max(20).default(10) }).refine((value) => value.bbox[0]! < value.bbox[2]! && value.bbox[1]! < value.bbox[3]! && value.bbox[0]! >= -180 && value.bbox[2]! <= 180 && value.bbox[1]! >= -90 && value.bbox[3]! <= 90, 'Bounding box must be ordered and within longitude/latitude limits.').refine((value) => value.datetime.slice(0, 10) <= value.datetime.slice(21, 31), 'End date must be on or after start date.');

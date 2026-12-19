@@ -11,7 +11,11 @@
 import { randomUUID } from 'node:crypto';
 import {
   CHANGE_TYPES,
+  FORECAST_HORIZON,
+  MIN_HISTORICAL_YEAR,
   TEMPORAL_LAYERS,
+  TEMPORAL_LAYER_COVERAGE,
+  isLayerAvailable,
   summarizeProjectConfig,
   type ChangeDetectionRequest,
   type ChangeDetectionResult,
@@ -30,7 +34,9 @@ import {
   scenarioLinkPayloadSchema,
   scenarioResultSchema,
   shareLinkPayloadSchema,
-  aiChatResponseSchema
+  aiChatResponseSchema,
+  timeCoverageSchema,
+  type TimeCoverage
 } from '@chronos/shared';
 
 /** FNV-1a hash, used to derive a stable seed from a request. */
@@ -228,6 +234,33 @@ export function evaluateScenario(request: ScenarioRequest): ScenarioResult {
   });
 }
 
+/**
+ * Which temporal layers actually have data in a given year. The time-travel
+ * globe spans 1984-2050, but each sensor archive starts later: asking for
+ * Sentinel-2 in 1990 should say "no data", not render empty pixels.
+ */
+export function timeCoverage(year: number): TimeCoverage {
+  const layers = TEMPORAL_LAYERS.map((layer) => {
+    const coverage = TEMPORAL_LAYER_COVERAGE[layer];
+    return {
+      layer,
+      start: coverage.start,
+      end: coverage.end,
+      available: isLayerAvailable(layer, year),
+      note: coverage.note
+    };
+  });
+
+  return timeCoverageSchema.parse({
+    year,
+    minYear: MIN_HISTORICAL_YEAR,
+    maxYear: FORECAST_HORIZON,
+    availableCount: layers.filter((entry) => entry.available).length,
+    total: layers.length,
+    layers
+  });
+}
+
 /** Encode a validated share payload into a URL-safe token. */
 export function encodeShareLink(payload: ShareLinkPayload): string {
   const validated = shareLinkPayloadSchema.parse(payload);
@@ -315,10 +348,16 @@ const CHAT_RULES: ChatRule[] = [
   }
 ];
 
+/** Whole-word (or whole-phrase) match: "ice" must not fire inside "price". */
+function matchesKeyword(message: string, keyword: string): boolean {
+  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(message);
+}
+
 /** Deterministic, intent-aware assistant reply. */
 export function respondToChat(request: AIChatRequest): AIChatResponse {
   const lower = request.message.toLowerCase();
-  const match = CHAT_RULES.find((rule) => rule.keywords.some((keyword) => lower.includes(keyword)));
+  const match = CHAT_RULES.find((rule) => rule.keywords.some((keyword) => matchesKeyword(lower, keyword)));
   const actions = match ? match.actions : [{ type: 'fly_to' as const, params: { lat: 0, lon: 0, zoom: 2 } }];
   const message = match
     ? match.message(request.message)

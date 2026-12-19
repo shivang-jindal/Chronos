@@ -298,6 +298,34 @@ export const FORECAST_HORIZON = 2050;
 export const MAX_HISTORICAL_YEAR = 2024;
 export const MIN_HISTORICAL_YEAR = 1984;
 
+/**
+ * First year each temporal layer has data. Sensor archives are bounded:
+ * showing a layer before its first acquisition would invent pixels.
+ * `end: null` means the layer is still being collected.
+ */
+export const TEMPORAL_LAYER_COVERAGE: Record<TemporalLayer, { start: number; end: number | null; note: string }> = {
+  landsat_annual: { start: 1984, end: null, note: 'Landsat archive from 1984' },
+  sentinel2_annual: { start: 2015, end: null, note: 'Sentinel-2 from 2015' },
+  planet_nicfi_annual: { start: 2016, end: null, note: 'NICFI mosaics from 2016' },
+  night_lights_annual: { start: 1992, end: null, note: 'DMSP from 1992, VIIRS from 2012' },
+  urban_extents_annual: { start: 1975, end: null, note: 'GHSL multi-epoch' },
+  water_annual: { start: 1984, end: null, note: 'Landsat-derived' },
+  glacier_annual: { start: 1984, end: null, note: 'Landsat-derived' },
+  coastline_annual: { start: 1984, end: null, note: 'Landsat-derived' },
+  cropland_annual: { start: 1992, end: null, note: 'ESA CCI from 1992' },
+  sea_ice_annual: { start: 1979, end: null, note: 'SMMR/SSMI from 1979' },
+  night_lights_monthly: { start: 2012, end: null, note: 'VIIRS monthly from 2012' },
+  fire_monthly: { start: 2000, end: null, note: 'MODIS from 2000' },
+  precipitation_monthly: { start: 2000, end: null, note: 'IMERG from 2000' },
+  temperature_monthly: { start: 2000, end: null, note: 'MODIS LST from 2000' }
+};
+
+/** Whether a temporal layer has data in a given year. */
+export function isLayerAvailable(layer: TemporalLayer, year: number): boolean {
+  const coverage = TEMPORAL_LAYER_COVERAGE[layer];
+  return year >= coverage.start && (coverage.end === null || year <= coverage.end);
+}
+
 export const EARTH_RADIUS_M = 6371000;
 export const DEG_TO_RAD = Math.PI / 180;
 export const RAD_TO_DEG = 180 / Math.PI;

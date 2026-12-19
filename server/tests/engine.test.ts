@@ -3,7 +3,8 @@ import {
   changeDetectionResultSchema,
   forecastingResultSchema,
   scenarioResultSchema,
-  shareLinkPayloadSchema
+  shareLinkPayloadSchema,
+  timeCoverageSchema
 } from '@chronos/shared';
 
 import {
@@ -14,7 +15,8 @@ import {
   evaluateScenario,
   forecast,
   hashSeed,
-  respondToChat
+  respondToChat,
+  timeCoverage
 } from '../src/domain/engine.js';
 
 const changeRequest = {
@@ -143,5 +145,38 @@ describe('respondToChat', () => {
     const answer = respondToChat({ message: 'hello there', model: 'gpt-4o', temperature: 0.3, maxTokens: 200 });
     expect(answer.actions?.[0]?.type).toBe('fly_to');
     expect(answer.conversationId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('matches keywords as words, not substrings', () => {
+    // "price" and "nice" contain "ice"; neither is about sea ice.
+    for (const message of ['What is the price of a house?', 'A nice place to visit']) {
+      const answer = respondToChat({ message, model: 'gpt-4o', temperature: 0.3, maxTokens: 200 });
+      expect(answer.actions?.some((action) => action.type === 'add_layer' && action.params?.layer === 'sea_ice_annual')).toBe(
+        false
+      );
+    }
+  });
+});
+
+describe('timeCoverage', () => {
+  it('reports which layers have data in a year', () => {
+    const early = timeCoverage(1990);
+    const modern = timeCoverage(2020);
+    expect(timeCoverageSchema.safeParse(early).success).toBe(true);
+    expect(early.total).toBe(14);
+    expect(modern.availableCount).toBeGreaterThan(early.availableCount);
+
+    const sentinel2 = (coverage: typeof early) => coverage.layers.find((layer) => layer.layer === 'sentinel2_annual');
+    expect(sentinel2(early)?.available).toBe(false);
+    expect(sentinel2(modern)?.available).toBe(true);
+    expect(early.layers.every((layer) => layer.available === (early.year >= layer.start && (layer.end === null || early.year <= layer.end)))).toBe(true);
+  });
+
+  it('is deterministic and carries the window bounds', () => {
+    const first = timeCoverage(2035);
+    expect(first).toEqual(timeCoverage(2035));
+    expect(first.minYear).toBe(1984);
+    expect(first.maxYear).toBe(2050);
+    expect(first.availableCount).toBe(first.layers.filter((layer) => layer.available).length);
   });
 });
